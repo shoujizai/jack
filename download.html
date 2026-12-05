@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>资源下载 - 微修的Blog</title>
-    <meta name="description" content="大气层整合包、Sigpatches 签名补丁、官方固件文件与常用工具一站式下载。">
+    <meta name="description" content="大气层整合包、官方固件文件与常用工具一站式下载。">
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#F2F2F7">
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000">
     <meta name="format-detection" content="telephone=no">
@@ -13,7 +13,7 @@
     <meta name="apple-mobile-web-app-title" content="微修的Blog">
     <meta property="og:type" content="website">
     <meta property="og:title" content="资源下载 - 微修的Blog">
-    <meta property="og:description" content="大气层整合包、Sigpatches 签名补丁、官方固件文件与常用工具一站式下载。">
+    <meta property="og:description" content="大气层整合包、官方固件文件与常用工具一站式下载。">
     <meta property="og:locale" content="zh_CN">
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23007AFF'/%3E%3Cpath d='M32 14c-4 0-7 3-7 7v10c0 4 3 7 7 7s7-3 7-7V21c0-4-3-7-7-7zm-13 17v4c0 7 6 13 13 13s13-6 13-13v-4h-4v4a9 9 0 0 1-18 0v-4h-4zm12 13v6h2v-6h-2z' fill='%23fff'/%3E%3C/svg%3E">
     <link rel="stylesheet" href="styles.css?v=243">
@@ -103,7 +103,7 @@
                     <p>包含大气层、hekate、常用自制软件的完整整合包</p>
                 </div>
                 <div class="download-meta">
-                    <span>版本：1.11.0</span>
+                    <span>版本：1.22.2</span>
                     <span>大小：约28MB</span>
                     <a href="javascript:void(0)" class="btn btn-primary" onclick="alert('未开放，未连接GitHub')">下载</a>
                 </div>
@@ -111,12 +111,12 @@
 
             <div class="download-item">
                 <div class="download-info">
-                    <h4>Sigpatches 签名补丁</h4>
-                    <p>游戏签名补丁，安装游戏必需</p>
+                    <h4>sjz助手</h4>
+                    <p>全能工具箱</p>
                 </div>
                 <div class="download-meta">
-                    <span>版本：最新版</span>
-                    <span>大小：约1MB</span>
+                    <span>版本：在线版</span>
+                    <span>大小：约5MB</span>
                     <a href="javascript:void(0)" class="btn btn-primary" onclick="alert('未开放，未连接GitHub')">下载</a>
                 </div>
             </div>
@@ -127,7 +127,7 @@
                     <p>官方系统固件，用于离线更新系统</p>
                 </div>
                 <div class="download-meta">
-                    <span>版本：21.2.0</span>
+                    <span>版本：23.5.0</span>
                     <span>大小：约328MB</span>
                     <a href="javascript:void(0)" class="btn btn-primary" onclick="alert('未开放，未连接GitHub')">下载</a>
                 </div>
@@ -234,7 +234,22 @@
             <h4>⚠️ 免责声明</h4>
             <p>本站提供的资源仅供学习交流使用，请支持正版游戏。下载者需自行承担使用风险，本站不承担任何法律责任。</p>
         </div>
-    </main>
+    
+        <div class="content-section" id="firmware">
+            <h2>Switch 固件</h2>
+            <p style="color:var(--label-2);font-size:14px;margin:6px 0 12px">
+                原版固件文件，升级或降级时使用。请确认版本后再操作。
+            </p>
+            <a class="btn btn-primary download-btn" href="https://download.nswiki.cn/hahappify/xlcj/gujian/GU.zip"
+               data-download="firmware" rel="noopener" download>
+                下载固件 GU.zip
+            </a>
+            <p style="color:var(--label-2);font-size:12.5px;margin-top:10px">
+                提示：需注册账号后才能下载。
+            </p>
+        </div>
+
+</main>
 
     <footer>
         <p>© <span data-current-year>2024</span> 微修通讯的Blog | taobao店：微修通讯 | 站长：sjz</p>
@@ -243,6 +258,6 @@
 
     <button class="back-to-top" id="backToTop">↑</button>
     <script src="app.js?v=251" defer></script>
-    <script src="auth.js?v=255" defer></script>
+    <script src="auth.js?v=256" defer></script>
 </body>
 </html>
