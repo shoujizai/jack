@@ -585,21 +585,14 @@ document.addEventListener('DOMContentLoaded', initAuth);
             if (!a) return;
             if (!isDownloadLike(a)) return;
 
-            // 未登录：直接拦下，提示未注册
-            if (!getToken()) {
-                e.preventDefault();
-                e.stopPropagation();
-                if (confirm('未注册用户不能下载。现在去注册吗？')) {
-                    showAuthModal('register');
-                }
-                return;
-            }
+            // 下载只要求「已注册（已登录）」，不要求激活
+            if (getToken()) return;
 
-            if (access === null) return;
-            if (access) return;
             e.preventDefault();
             e.stopPropagation();
-            hint('只有资深玩家可以下载，请先激活');
+            if (confirm('未注册用户不能下载。现在去注册吗？')) {
+                showAuthModal('register');
+            }
         }, true);
     }
 
