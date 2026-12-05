@@ -1065,6 +1065,50 @@ export default {
                 }
                 return jsonResponse({ ok: true });
             }
+            /* 文件下载：从 R2 读取，需登录 */
+            if (path.startsWith('/dl/') && (request.method === 'GET' || request.method === 'HEAD')) {
+                const key = decodeURIComponent(path.slice(4));
+                if (!key)
+                    return errorResponse('缺少文件名');
+                const user = await getUserFromRequest(request, env);
+                if (!user)
+                    return errorResponse('请先注册并登录后下载', 401);
+                const bucket = env.FILES;
+                if (!bucket)
+                    return errorResponse('存储未配置', 503);
+                const obj = await bucket.get(key);
+                if (!obj)
+                    return errorResponse('文件不存在', 404);
+                const headers = new Headers();
+                headers.set('Content-Type', (obj.httpMetadata && obj.httpMetadata.contentType) || 'application/octet-stream');
+                headers.set('Content-Disposition', 'attachment; filename="' + key.split('/').pop() + '"');
+                headers.set('Content-Length', String(obj.size));
+                headers.set('Accept-Ranges', 'bytes');
+                headers.set('Cache-Control', 'private, max-age=0');
+                if (request.method === 'HEAD')
+                    return new Response(null, { status: 200, headers });
+                return new Response(obj.body, { status: 200, headers });
+            }
+            /* 管理：列出 R2 文件 */
+            if (path === '/api/admin/r2' && request.method === 'GET') {
+                const admin = await requireAdmin(request, env);
+                if (admin instanceof Response)
+                    return admin;
+                const bucket = env.FILES;
+                if (!bucket)
+                    return errorResponse('存储未配置', 503);
+                try {
+                    const list = await bucket.list({ limit: 100 });
+                    return jsonResponse({
+                        bucket: 'jack-sjz',
+                        count: (list.objects || []).length,
+                        objects: (list.objects || []).map((o) => ({ key: o.key, size: o.size, uploaded: o.uploaded })),
+                    });
+                }
+                catch (e) {
+                    return errorResponse('列目录失败：' + (e && e.message ? e.message : 'unknown'), 500);
+                }
+            }
             /* ================= AI 聊天 ================= */
             /* ================= AI 聊天 ================= */
             if (path === '/api/ai' && request.method === 'POST') {
