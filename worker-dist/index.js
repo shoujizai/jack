@@ -351,8 +351,8 @@ export default {
                 if (regPhone && !/^1\d{10}$/.test(regPhone)) {
                     return errorResponse('手机号格式不正确');
                 }
-                if (!body.email.includes('@')) {
-                    return errorResponse('请输入有效的邮箱地址');
+                if (regEmail && !regEmail.includes('@')) {
+                    return errorResponse('邮箱格式不正确');
                 }
                 if (body.password.length < 6) {
                     return errorResponse('密码至少需要6位');
