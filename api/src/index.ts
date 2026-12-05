@@ -1,4 +1,4 @@
-export interface Env {
+﻿export interface Env {
     DB: D1Database;
     JWT_SECRET: string;
     ORDER_JSON_URL: string;
@@ -23,7 +23,7 @@ const CODE_VERSION = 'admin-10';
 /* ------------------------------------------------------------------
  * 访问开关（想开放给所有人时，把 REGISTRATION_OPEN 改成 true 即可）
  * ------------------------------------------------------------------ */
-const REGISTRATION_OPEN = false;
+const REGISTRATION_OPEN = true;
 
 /* ------------------------------------------------------------------
  * 白名单：只有名单里的邮箱可以注册 / 登录，并附带角色
