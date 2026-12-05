@@ -219,12 +219,12 @@ function recoverPassword() {
             <form id="authForm" onsubmit="handleAuthSubmit(event, '${type}')">
                 ${type === 'register' ? `
                     <div class="auth-field">
-                        <label>昵称（可选）</label>
+                        <label>昵称（必填）</label>
                         <input type="text" id="authNickname" placeholder="昵称（必填，中文≤6字/英文≤10）" maxlength="12" required>
                     </div>
                 ` : ''}
                 <div class="auth-field">
-                    <label>${type === 'register' ? '手机号' : '手机号 / 邮箱'}</label>
+                    <label>${type === 'register' ? '手机号 / 邮箱' : '昵称 / 手机号 / 邮箱'}</label>
                     <input type="text" id="authEmail" placeholder="昵称 / 手机号 / 邮箱" required>
                 </div>
                 <div class="auth-field">
@@ -263,7 +263,11 @@ async function handleAuthSubmit(event, type) {
         return;
     }
     const password = document.getElementById('authPassword').value;
-    const nickname = document.getElementById('authNickname')?.value;
+    const nickname = (document.getElementById('authNickname')?.value || '').trim();
+    if (type === 'register' && !nickname) {
+        alert('请填写昵称');
+        return;
+    }
     const tsEl = document.querySelector('[name="cf-turnstile-response"]');
     const turnstileToken = tsEl ? tsEl.value : '';
 
@@ -275,7 +279,14 @@ async function handleAuthSubmit(event, type) {
         if (type === 'register') {
             await api('/api/register', {
                 method: 'POST',
-                body: JSON.stringify({ email, phone: email, password, nickname, turnstile_token: turnstileToken, order_no: (document.getElementById('authOrderNo') || {}).value || '' }),
+                body: JSON.stringify({
+                    email: isMail ? email : '',
+                    phone: isPhoneNo ? email : '',
+                    password,
+                    nickname,
+                    turnstile_token: turnstileToken,
+                    order_no: (document.getElementById('authOrderNo') || {}).value || '',
+                }),
             });
             alert('注册成功！请登录');
             showAuthModal('login');
