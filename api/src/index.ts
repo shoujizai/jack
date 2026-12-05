@@ -415,8 +415,8 @@ export default {
                 if (regPhone && !/^1\d{10}$/.test(regPhone)) {
                     return errorResponse('手机号格式不正确');
                 }
-                if (regEmail && !regEmail.includes('@')) {
-                    return errorResponse('邮箱格式不正确');
+                if (regEmail && regEmail.indexOf('@') <= 0) {
+                    return errorResponse('请输入手机号或邮箱');
                 }
                 if (body.password.length < 6) {
                     return errorResponse('密码至少需要6位');
@@ -425,7 +425,6 @@ export default {
                 /* 已开放注册，不再限制邮箱白名单 */
                 // 昵称规则：中文 ≤6 字，其他 ≤10 字符
                 const nickRaw = String((body as any).nickname || '').trim();
-                if (!nickRaw) return errorResponse('请填写昵称');
                 {
                     const cjk = (nickRaw.match(/[\u4e00-\u9fa5]/g) || []).length;
                     if (cjk > 0 && cjk > 6) return errorResponse("昵称最多 6 个中文字");
@@ -482,9 +481,18 @@ export default {
                         return /^1\d{10}$/.test(p) ? p + '@phone.local' : String(body.email || '').trim();
                     })(),
                     passwordHash,
-                    (function () {
+                    await (async () => {
                         const p = String((body as any).phone || '').trim();
-                        return body.nickname || (/^1\d{10}$/.test(p) ? '玩家' + p.slice(-4) : String(body.email || '').split('@')[0]);
+                        const provided = String(body.nickname || '').trim();
+                        let base = provided || (/^1\d{10}$/.test(p) ? '玩家' + p.slice(-4) : String(body.email || '').split('@')[0] || '玩家');
+                        if (base.length > 12) base = base.slice(0, 12);
+                        let nick = base;
+                        for (let i = 0; i < 6; i++) {
+                            const dup = await env.DB.prepare('SELECT id FROM users WHERE nickname = ?').bind(nick).first();
+                            if (!dup) break;
+                            nick = base.slice(0, 9) + Math.floor(100 + Math.random() * 900);
+                        }
+                        return nick;
                     })(),
                     (function () {
                         const p = String((body as any).phone || '').trim();
