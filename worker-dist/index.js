@@ -12,7 +12,7 @@ const CODE_VERSION = 'admin-10';
 /* ------------------------------------------------------------------
  * 访问开关（想开放给所有人时，把 REGISTRATION_OPEN 改成 true 即可）
  * ------------------------------------------------------------------ */
-const REGISTRATION_OPEN = false;
+const REGISTRATION_OPEN = true;
 const ROLE_BY_EMAIL = {
     '318886406@qq.com': 'admin',
     '1258528471@qq.com': 'premium',
