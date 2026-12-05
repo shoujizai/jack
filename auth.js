@@ -217,12 +217,6 @@ function recoverPassword() {
             <button class="auth-close" onclick="closeAuthModal()">&times;</button>
             <h2 id="authModalTitle">${type === 'login' ? '登录' : '注册'}</h2>
             <form id="authForm" onsubmit="handleAuthSubmit(event, '${type}')">
-                ${type === 'register' ? `
-                    <div class="auth-field">
-                        <label>昵称（必填）</label>
-                        <input type="text" id="authNickname" placeholder="昵称（必填，中文≤6字/英文≤10）" maxlength="12" required>
-                    </div>
-                ` : ''}
                 <div class="auth-field">
                     <label>${type === 'register' ? '手机号 / 邮箱' : '昵称 / 手机号 / 邮箱'}</label>
                     <input type="text" id="authEmail" placeholder="昵称 / 手机号 / 邮箱" required>
@@ -257,17 +251,12 @@ async function handleAuthSubmit(event, type) {
     const email = document.getElementById('authEmail').value.trim();
     const isPhoneNo = /^1\d{10}$/.test(email);
     const isMail = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email);
-    const isNick = email.length >= 1 && email.length <= 12;
-    if (!isPhoneNo && !isMail && !isNick) {
-        alert('手机号或邮箱格式不正确');
+    if (!isPhoneNo && email.indexOf('@') <= 0) {
+        alert('请输入手机号或邮箱');
         return;
     }
     const password = document.getElementById('authPassword').value;
-    const nickname = (document.getElementById('authNickname')?.value || '').trim();
-    if (type === 'register' && !nickname) {
-        alert('请填写昵称');
-        return;
-    }
+    const nickname = '';
     const tsEl = document.querySelector('[name="cf-turnstile-response"]');
     const turnstileToken = tsEl ? tsEl.value : '';
 
