@@ -565,11 +565,13 @@ document.addEventListener('DOMContentLoaded', initAuth);
     }
 
     /* 下载链接 */
-    var DOWNLOAD_HINTS = ['pan.', 'quark', 'lanzou', 'lanzoux', 'aliyundrive', '123pan', 'ctfile', '.zip', '.apk', '.rar', '.7z', '.exe', '.iso', 'nswiki', 'download.'];
+    var DOWNLOAD_HINTS = ['pan.', 'quark', 'lanzou', 'lanzoux', 'aliyundrive', '123pan', 'ctfile', '.zip', '.apk', '.rar', '.7z', '.exe', '.iso', 'nswiki'];
 
     function isDownloadLike(a) {
         if (!a || !a.tagName) return false;
         var href = (a.getAttribute('href') || '').toLowerCase();
+        if (/\.html?($|[?#])/.test(href)) return false;
+        if (href.indexOf('#') === 0) return false;
         var cls = ((a.className || '') + ' ' + (a.id || '')).toLowerCase();
         if (a.hasAttribute('download')) return true;
         if (cls.indexOf('download') !== -1) return true;
