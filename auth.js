@@ -217,9 +217,15 @@ function recoverPassword() {
             <button class="auth-close" onclick="closeAuthModal()">&times;</button>
             <h2 id="authModalTitle">${type === 'login' ? '登录' : '注册'}</h2>
             <form id="authForm" onsubmit="handleAuthSubmit(event, '${type}')">
+                ${type === 'register' ? `
+                    <div class="auth-field">
+                        <label>昵称</label>
+                        <input type="text" id="authNickname" placeholder="昵称（中文≤6字，英文≤10字符）" maxlength="12" required>
+                    </div>
+                ` : ''}
                 <div class="auth-field">
                     <label>${type === 'register' ? '手机号 / 邮箱' : '昵称 / 手机号 / 邮箱'}</label>
-                    <input type="text" id="authEmail" placeholder="昵称 / 手机号 / 邮箱" required>
+                    <input type="text" id="authEmail" placeholder="${type === 'register' ? '手机号或邮箱' : '昵称 / 手机号 / 邮箱'}" required>
                 </div>
                 <div class="auth-field">
                     ${type === 'register' ? '<div class="auth-field"><label>订单号（选填，填了立即激活）</label><input type="text" id="authOrderNo" placeholder="有订单号就填，没有可以空着"></div>' : ''}
@@ -256,7 +262,11 @@ async function handleAuthSubmit(event, type) {
         return;
     }
     const password = document.getElementById('authPassword').value;
-    const nickname = '';
+    const nickname = (document.getElementById('authNickname')?.value || '').trim();
+    if (type === 'register' && !nickname) {
+        alert('请填写昵称');
+        return;
+    }
     const tsEl = document.querySelector('[name="cf-turnstile-response"]');
     const turnstileToken = tsEl ? tsEl.value : '';
 
