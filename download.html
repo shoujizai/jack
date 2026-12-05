@@ -178,5 +178,40 @@
     <button class="back-to-top" id="backToTop">↑</button>
     <script src="app.js?v=251" defer></script>
     <script src="auth.js?v=257" defer></script>
+
+    <!-- 下载拦截：未登录不允许下载（DL_GATE_INLINE_V1） -->
+    <script>
+    (function () {
+        function logged() {
+            try {
+                return !!(localStorage.getItem('auth_token') || localStorage.getItem('token'));
+            } catch (e) {
+                return false;
+            }
+        }
+
+        function isDownload(a) {
+            var href = (a.getAttribute('href') || '').toLowerCase();
+            if (a.hasAttribute('download')) return true;
+            return /\.zip|\.rar|\.7z|\.apk|\.exe|\.iso|gitcode|nswiki|download\.|pan\.|quark|lanzou/.test(href);
+        }
+
+        document.addEventListener('click', function (e) {
+            var a = e.target && e.target.closest ? e.target.closest('a') : null;
+            if (!a || !isDownload(a)) return;
+            if (logged()) return;
+
+            e.preventDefault();
+            e.stopPropagation();
+            var go = confirm('未注册用户不能下载。现在去注册吗？');
+            if (!go) return;
+            if (typeof window.showAuthModal === 'function') {
+                window.showAuthModal('register');
+            } else {
+                location.href = 'index.html';
+            }
+        }, true);
+    })();
+    </script>
 </body>
 </html>
