@@ -1,4 +1,4 @@
-// 接口地址：独立的 Cloudflare Worker，已绑定自有子域名（国内可直连，不需要翻墙）
+﻿// 接口地址：独立的 Cloudflare Worker，已绑定自有子域名（国内可直连，不需要翻墙）
 // 如果你以后换了域名，只改这一行即可。留空字符串表示"同域 /api"。
 const API_BASE = 'https://api.jacksjz.qzz.io';
 
@@ -6,7 +6,7 @@ const API_BASE = 'https://api.jacksjz.qzz.io';
 window.API_BASE = API_BASE;
 
 // 与 Worker 里的 REGISTRATION_OPEN 保持一致：
-const REGISTRATION_OPEN = false;
+const REGISTRATION_OPEN = true;
 
 let currentUser = null;
 
