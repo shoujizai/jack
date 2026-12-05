@@ -565,7 +565,7 @@ document.addEventListener('DOMContentLoaded', initAuth);
     }
 
     /* 下载链接 */
-    var DOWNLOAD_HINTS = ['pan.', 'quark', 'lanzou', 'lanzoux', 'aliyundrive', '123pan', 'ctfile', '.zip', '.apk', '.rar', '.7z', '.exe', '.iso'];
+    var DOWNLOAD_HINTS = ['pan.', 'quark', 'lanzou', 'lanzoux', 'aliyundrive', '123pan', 'ctfile', '.zip', '.apk', '.rar', '.7z', '.exe', '.iso', 'nswiki', 'download.'];
 
     function isDownloadLike(a) {
         if (!a || !a.tagName) return false;
@@ -584,16 +584,30 @@ document.addEventListener('DOMContentLoaded', initAuth);
             var a = e.target && e.target.closest ? e.target.closest('a,button') : null;
             if (!a) return;
             if (!isDownloadLike(a)) return;
-            if (access === null) return; // 未知时放行，避免误伤
+
+            // 未登录：直接拦下，提示未注册
+            if (!getToken()) {
+                e.preventDefault();
+                e.stopPropagation();
+                if (confirm('未注册用户不能下载。现在去注册吗？')) {
+                    showAuthModal('register');
+                }
+                return;
+            }
+
+            if (access === null) return;
             if (access) return;
             e.preventDefault();
             e.stopPropagation();
-            hint(getToken() ? '激活后才能下载' : '请先登录');
+            hint('只有资深玩家可以下载，请先激活');
         }, true);
     }
 
     function boot() {
-        if (!getToken()) return;
+        if (!getToken()) {
+            lockDownloads();
+            return;
+        }
         checkAccess().then(function (ok) {
             if (ok === false) {
                 lockComments();
