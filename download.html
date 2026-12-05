@@ -134,34 +134,6 @@
             </div>
         </div>
 
-        <div class="content-section">
-            <h2>安装工具</h2>
-            
-            <div class="download-item">
-                <div class="download-info">
-                    <h4>DBI 安装器</h4>
-                    <p>推荐的游戏安装工具，支持USB传输</p>
-                </div>
-                <div class="download-meta">
-                    <span>版本：622</span>
-                    <span>大小：约5MB</span>
-                    <a href="javascript:void(0)" class="btn btn-primary" onclick="alert('未开放，未连接GitHub')">下载</a>
-                </div>
-            </div>
-
-            <div class="download-item">
-                <div class="download-info">
-                    <h4>Awoo Installer</h4>
-                    <p>另一款流行的安装器，界面友好</p>
-                </div>
-                <div class="download-meta">
-                    <span>版本：1.5.0</span>
-                    <span>大小：约3MB</span>
-                    <a href="javascript:void(0)" class="btn btn-primary" onclick="alert('未开放，未连接GitHub')">下载</a>
-                </div>
-            </div>
-        </div>
-
 
         <div class="warning-box" style="margin: 30px 0;">
             <h4>⚠️ 免责声明</h4>
@@ -177,7 +149,7 @@
 
     <button class="back-to-top" id="backToTop">↑</button>
     <script src="app.js?v=251" defer></script>
-    <script src="auth.js?v=257" defer></script>
+    <script src="auth.js?v=261" defer></script>
 
     <!-- 下载拦截：未登录不允许下载（DL_GATE_INLINE_V1） -->
     <script>
@@ -192,13 +164,18 @@
 
         function isDownload(a) {
             var href = (a.getAttribute('href') || '').toLowerCase();
+            // 站内页面（.html）绝不是下载，先排除
+            if (/\.html?($|[?#])/.test(href)) return false;
+            if (href.indexOf('#') === 0) return false;
             if (a.hasAttribute('download')) return true;
-            return /\.zip|\.rar|\.7z|\.apk|\.exe|\.iso|gitcode|nswiki|download\.|pan\.|quark|lanzou/.test(href);
+            return /\.zip|\.rar|\.7z|\.apk|\.exe|\.iso|gitcode|nswiki|pan\.|quark|lanzou/.test(href);
         }
 
         document.addEventListener('click', function (e) {
             var a = e.target && e.target.closest ? e.target.closest('a') : null;
             if (!a || !isDownload(a)) return;
+            var rawHref = (a.getAttribute('href') || '').toLowerCase();
+            if (rawHref.indexOf('.html') !== -1 || rawHref.indexOf('.htm') !== -1) return;
             if (logged()) return;
 
             e.preventDefault();
