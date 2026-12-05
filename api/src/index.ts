@@ -425,6 +425,7 @@ export default {
                 /* 已开放注册，不再限制邮箱白名单 */
                 // 昵称规则：中文 ≤6 字，其他 ≤10 字符
                 const nickRaw = String((body as any).nickname || '').trim();
+                if (!nickRaw) return errorResponse('请填写昵称');
                 {
                     const cjk = (nickRaw.match(/[\u4e00-\u9fa5]/g) || []).length;
                     if (cjk > 0 && cjk > 6) return errorResponse("昵称最多 6 个中文字");
