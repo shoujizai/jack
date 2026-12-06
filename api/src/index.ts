@@ -348,11 +348,22 @@ try {
 }
 
 async function getUserFromRequest(request: Request, env: Env): Promise<User | null> {
+    let token = '';
     const authHeader = request.headers.get('Authorization');
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-        return null;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+        token = authHeader.substring(7);
     }
-    const token = authHeader.substring(7);
+    if (!token) {
+        const cookie = request.headers.get('Cookie') || '';
+        const m = cookie.match(/(?:^|;\s*)(?:auth_token|token)=([^;]+)/);
+        if (m) token = decodeURIComponent(m[1]);
+    }
+    if (!token) {
+        const url = new URL(request.url);
+        const q = url.searchParams.get('t');
+        if (q) token = q;
+    }
+    if (!token) return null;
     const userId = await verifyToken(token, env.JWT_SECRET);
     if (!userId) return null;
     const result = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(userId).first<User>();
