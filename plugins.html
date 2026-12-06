@@ -74,6 +74,57 @@
             <p><strong>推荐度：</strong>⭐⭐⭐⭐⭐ 必装插件</p>
         </div>
 
+        <div class="content-section" id="sjz-helper">
+            <h2>sjz助手介绍</h2>
+            <p>
+                sjz 助手是本站配套的 Switch 端小程序，把常用的安装、下载、存档管理都集成在一个菜单里，
+                不用来回到电脑上折腾。它有两种运行模式，背景颜色不同，权限也不同。
+            </p>
+
+            <div class="mode-card">
+                <div class="mode-text">
+                    <h3>🔵 小程序模式（蓝色背景）</h3>
+                    <p>
+                        普通模式，通过小程序接口运行。菜单里可以直接浏览 SD 卡、打开在线网盘、
+                        访问小程序商店、查看已安装的游戏和自制程序、管理存档、启动 MTP 连接等。
+                    </p>
+                    <p class="mode-hint">日常使用选这个就够了。</p>
+                </div>
+                <a class="mode-shot" href="images/sjz-applet.png" target="_blank" rel="noopener">
+                    <img src="images/sjz-applet.png" alt="sjz 助手小程序模式界面（蓝色背景）" loading="lazy">
+                </a>
+            </div>
+
+            <div class="mode-card">
+                <div class="mode-text">
+                    <h3>⚫ 权限模式（黑色背景）</h3>
+                    <p>
+                        拥有系统级权限的模式，在小程序模式的功能之外，还能做一些更底层的操作。
+                        界面同为蓝色高亮菜单，但整屏背景是黑色 —— 看到黑底就说明当前是权限模式。
+                    </p>
+                    <p class="mode-hint">需要更高权限的操作时使用，注意不要误改系统文件。</p>
+                </div>
+                <a class="mode-shot" href="images/sjz-permission.png" target="_blank" rel="noopener">
+                    <img src="images/sjz-permission.png" alt="sjz 助手权限模式界面（黑色背景）" loading="lazy">
+                </a>
+            </div>
+
+            <div class="info-box">
+                <h4>💡 怎么区分两种模式</h4>
+                <p><strong>看背景色就行：</strong>蓝色 = 小程序模式，黑色 = 权限模式。两个模式的菜单项基本一致，区别在于权限高低。</p>
+            </div>
+
+            <div class="info-box">
+                <h4>📋 菜单功能一览</h4>
+                <p>浏览 SD 卡 · 在线网盘（夸克）· 在线小程序商店 · 下载管理 · 已安装的游戏 · 已安装的自制程序 · 工具 · 家长控制 · 存档数据（云存档）· 启动 MTP 连接 · 设置 · 登录 · 退出</p>
+            </div>
+
+            <p style="color:var(--label-2);font-size:13px;margin-top:12px">
+                底部状态栏会显示 SD 卡与 NAND 的剩余空间、机身温度、电量，方便随时确认存储够不够装游戏。
+            </p>
+        </div>
+
+
     
     </main>
 
@@ -84,6 +135,6 @@
 
     <button class="back-to-top" id="backToTop">↑</button>
     <script src="app.js?v=251" defer></script>
-    <script src="auth.js?v=261" defer></script>
+    <script src="auth.js?v=262" defer></script>
 </body>
 </html>
