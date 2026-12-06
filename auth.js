@@ -584,8 +584,21 @@ document.addEventListener('DOMContentLoaded', initAuth);
     }
 
     function lockDownloads() {
-        /* DOWNLOAD_GATE_OFF_V1：下载已公开，不再拦截 */
-        return;
+        document.addEventListener('click', function (e) {
+            var a = e.target && e.target.closest ? e.target.closest('a,button') : null;
+            if (!a) return;
+            if (!isDownloadLike(a)) return;
+
+            // 已登录：放行
+            if (getToken()) return;
+
+            // 未登录：拦下并引导注册
+            e.preventDefault();
+            e.stopPropagation();
+            if (confirm('请先注册并登录后再下载。现在去注册吗？')) {
+                showAuthModal('register');
+            }
+        }, true);
     }
 
     function lockDownloadsDisabled() {
