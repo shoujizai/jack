@@ -840,3 +840,23 @@ function boot() {
     // 暴露给登录/退出流程调用
     window.__syncAuthCookie = sync;
 })();
+
+/* ===== 直达登录/注册（DEEP_LINK_V1） ===== */
+(function () {
+    function open() {
+        try {
+            var q = location.search || '';
+            var h = location.hash || '';
+            if (/[?&]register=1/.test(q) || h === '#register') {
+                if (typeof showAuthModal === 'function') showAuthModal('register');
+            } else if (/[?&]login=1/.test(q) || h === '#login') {
+                if (typeof showAuthModal === 'function') showAuthModal('login');
+            }
+        } catch (e) {}
+    }
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', function () { setTimeout(open, 250); });
+    } else {
+        setTimeout(open, 250);
+    }
+})();
