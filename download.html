@@ -149,8 +149,39 @@
 
     <button class="back-to-top" id="backToTop">↑</button>
     <script src="app.js?v=251" defer></script>
-    <script src="auth.js?v=264" defer></script>
+    <script src="auth.js?v=265" defer></script>
 
     
+
+    <!-- 下载拦截：需登录（DL_GATE_INLINE_V2） -->
+    <script>
+    (function () {
+        function logged() {
+            try {
+                return !!localStorage.getItem('auth_token');
+            } catch (e) {
+                return false;
+            }
+        }
+        function isDownload(a) {
+            var href = (a.getAttribute('href') || '').toLowerCase();
+            if (/\.html?($|[?#])/.test(href)) return false;
+            if (href.indexOf('#') === 0) return false;
+            if (a.hasAttribute('download')) return true;
+            return /\.zip|\.rar|\.7z|\.apk|\.exe|\.iso|\/dl\/|gitcode|nswiki|pan\.|quark|lanzou/.test(href);
+        }
+        document.addEventListener('click', function (e) {
+            var a = e.target && e.target.closest ? e.target.closest('a') : null;
+            if (!a || !isDownload(a)) return;
+            if (logged()) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (confirm('请先注册并登录后再下载。现在去注册吗？')) {
+                if (typeof window.showAuthModal === 'function') window.showAuthModal('register');
+                else location.href = 'index.html?register=1';
+            }
+        }, true);
+    })();
+    </script>
 </body>
 </html>
