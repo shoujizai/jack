@@ -638,10 +638,12 @@ export default {
 
                 // 资深玩家设备数限制：SJZ 登录会带 PRODINFO 设备码。
                 // 换新设备登录会记录设备码；已记录 3 台后再来新设备直接拒绝。
-                // 普通玩家/管理员不限制（普通玩家也先不记录）。
+                // 判定用 effectiveRole，后台手动设为 premium 也算。
                 const loginDeviceId = String((body as any).device_id || '').trim().toUpperCase();
+                const loginRole = effectiveRole(user);
+                const loginPrivileged = loginRole === 'premium' || loginRole === 'admin' || hasPremiumAccess(user);
                 if (loginDeviceId && /^XJJ[0-9]{8,14}$/.test(loginDeviceId)
-                    && hasPremiumAccess(user) && !isAdminEmail(user.email)) {
+                    && loginPrivileged && loginRole !== 'admin' && !isAdminEmail(user.email)) {
                     try {
                         const devices: any = await env.DB.prepare(
                             'SELECT device_id FROM user_devices WHERE user_id = ?'
@@ -677,7 +679,9 @@ export default {
                         is_customer: user.is_customer === 1,
                         is_admin: isAdminEmail(user.email),
                         role: effectiveRole(user),
-                        is_premium: hasPremiumAccess(user),
+                        is_premium: hasPremiumAccess(user)
+                            || effectiveRole(user) === 'premium'
+                            || effectiveRole(user) === 'admin',
                         order_id: user.order_id,
                     },
                 });
@@ -695,7 +699,9 @@ export default {
                     is_customer: user.is_customer === 1,
                     is_admin: isAdminEmail(user.email),
                     role: effectiveRole(user),
-                    is_premium: hasPremiumAccess(user),
+                    is_premium: hasPremiumAccess(user)
+                        || effectiveRole(user) === 'premium'
+                        || effectiveRole(user) === 'admin',
                     registration_open: REGISTRATION_OPEN,
                     order_id: user.order_id,
                     serial_numbers: user.serial_numbers,
