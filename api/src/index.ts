@@ -201,14 +201,6 @@ async function verifyToken(token: string, secret: string): Promise<number | null
     return parseInt(userId);
 }
 
-async function fetchOrderList(url: string): Promise<Record<string, any>> {
-    const response = await fetch(url);
-    if (!response.ok) {
-        throw new Error('Failed to fetch order list');
-    }
-    return await response.json() as Record<string, any>;
-}
-
 function jsonResponse(data: any, status = 200): Response {
     return new Response(JSON.stringify(data), {
         status,
@@ -1625,14 +1617,18 @@ try {
                 });
             }
 
+            // 订单校验只查 D1，不再拉取公开的 order JSON：
+            // 那个文件等于把所有订单号公开给任何人下载。
             if (path === '/api/verify-order' && request.method === 'POST') {
-                const body = await request.json() as { order_id: string };
-                if (!body.order_id) {
+                const body = await request.json() as { order_id?: string; order_no?: string };
+                const orderNo = String(body.order_no || body.order_id || '').trim();
+                if (!orderNo) {
                     return errorResponse('订单号不能为空');
                 }
-                const orderList = await fetchOrderList(env.ORDER_JSON_URL);
-                const exists = body.order_id in orderList;
-                return jsonResponse({ exists });
+                const row = await env.DB.prepare(
+                    'SELECT order_no FROM orders WHERE order_no = ?'
+                ).bind(orderNo).first();
+                return jsonResponse({ exists: !!row });
             }
 
             if (path === '/api/health' && request.method === 'GET') {
