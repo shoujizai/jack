@@ -346,6 +346,15 @@ async function ensureSchema(env: Env): Promise<boolean> {
             ts INTEGER
         )`,
         `CREATE INDEX IF NOT EXISTS idx_device_nonces_ts ON device_nonces(ts)`,
+        // 资深玩家的登录设备记录（最多 3 台）
+        `CREATE TABLE IF NOT EXISTS user_devices (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            device_id TEXT NOT NULL,
+            first_seen INTEGER DEFAULT (strftime('%s','now')),
+            last_seen INTEGER DEFAULT (strftime('%s','now'))
+        )`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS idx_user_devices ON user_devices(user_id, device_id)`,
     ];
     try {
         for (const sql of ddl) {
@@ -626,6 +635,35 @@ export default {
                 if (user.banned_until && user.banned_until > nowSec) {
                     return errorResponse('账号已被封禁，如有疑问请联系站长', 403);
                 }
+
+                // 资深玩家设备数限制：SJZ 登录会带 PRODINFO 设备码。
+                // 换新设备登录会记录设备码；已记录 3 台后再来新设备直接拒绝。
+                // 普通玩家/管理员不限制（普通玩家也先不记录）。
+                const loginDeviceId = String((body as any).device_id || '').trim().toUpperCase();
+                if (loginDeviceId && /^XJJ[0-9]{8,14}$/.test(loginDeviceId)
+                    && hasPremiumAccess(user) && !isAdminEmail(user.email)) {
+                    try {
+                        const devices: any = await env.DB.prepare(
+                            'SELECT device_id FROM user_devices WHERE user_id = ?'
+                        ).bind(user.id).all();
+                        const deviceIds: string[] = (devices.results || []).map((d: any) => String(d.device_id));
+                        if (!deviceIds.includes(loginDeviceId)) {
+                            if (deviceIds.length >= 3) {
+                                return errorResponse('该账号已绑定 3 台设备，无法在新设备登录', 403);
+                            }
+                            await env.DB.prepare(
+                                'INSERT OR IGNORE INTO user_devices (user_id, device_id, first_seen, last_seen) VALUES (?, ?, ?, ?)'
+                            ).bind(user.id, loginDeviceId, nowSec, nowSec).run();
+                        } else {
+                            await env.DB.prepare(
+                                'UPDATE user_devices SET last_seen = ? WHERE user_id = ? AND device_id = ?'
+                            ).bind(nowSec, user.id, loginDeviceId).run();
+                        }
+                    } catch (e) {
+                        /* 表未建好时不阻塞登录 */
+                    }
+                }
+
                 const token = await generateToken(user.id, env.JWT_SECRET);
                 await env.DB.prepare('UPDATE users SET last_login = ? WHERE id = ?')
                     .bind(Math.floor(Date.now() / 1000), user.id).run();
@@ -640,6 +678,7 @@ export default {
                         is_admin: isAdminEmail(user.email),
                         role: effectiveRole(user),
                         is_premium: hasPremiumAccess(user),
+                        order_id: user.order_id,
                     },
                 });
             }
@@ -781,6 +820,15 @@ export default {
                         .bind(user.id, orderNo).run();
                 } catch (e) {
                     /* 忽略 */
+                }
+
+                // 激活设备也计入登录设备列表，避免激活后又因“新设备”被登录限制卡住。
+                try {
+                    await env.DB.prepare(
+                        'INSERT OR IGNORE INTO user_devices (user_id, device_id, first_seen, last_seen) VALUES (?, ?, ?, ?)'
+                    ).bind(user.id, deviceId, Math.floor(Date.now() / 1000), Math.floor(Date.now() / 1000)).run();
+                } catch (e) {
+                    /* 表未建好时忽略 */
                 }
 
                 return jsonResponse({
@@ -1008,9 +1056,10 @@ export default {
                 const admin = await requireAdmin(request, env);
                 if (admin instanceof Response) return admin;
                 const rows = await env.DB.prepare(
-                    'SELECT u.id, u.email, u.nickname, u.phone, u.is_customer, u.order_id, u.serial_numbers, u.created_at, u.last_login, u.banned_until, u.role_override, u.suspicious, ' +
-                    '(SELECT d.device_id FROM device_activations d WHERE d.user_id = u.id ORDER BY d.id DESC LIMIT 1) AS device_id ' +
-                    'FROM users u ORDER BY COALESCE(u.suspicious,0) DESC, u.id DESC'
+                    "SELECT u.id, u.email, u.nickname, u.phone, u.is_customer, u.order_id, u.serial_numbers, u.created_at, u.last_login, u.banned_until, u.role_override, u.suspicious, " +
+                    "(SELECT d.device_id FROM device_activations d WHERE d.user_id = u.id ORDER BY d.id DESC LIMIT 1) AS device_id, " +
+                    "(SELECT GROUP_CONCAT(dv.device_id, ',') FROM user_devices dv WHERE dv.user_id = u.id) AS device_ids " +
+                    "FROM users u ORDER BY COALESCE(u.suspicious,0) DESC, u.id DESC"
                 ).all();
                 const users = (rows.results || []).map((u: any) => ({ ...u, role: effectiveRole(u) }));
                 return jsonResponse({ users });
