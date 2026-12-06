@@ -295,6 +295,7 @@ async function handleAuthSubmit(event, type) {
                 body: JSON.stringify({ email, password }),
             });
             localStorage.setItem('auth_token', data.token);
+            if (window.__syncAuthCookie) window.__syncAuthCookie();
             currentUser = data.user;
             closeAuthModal();
             updateAuthUI();
@@ -309,6 +310,7 @@ async function handleAuthSubmit(event, type) {
 }
 
 function logout() {
+    if (window.__syncAuthCookie) setTimeout(window.__syncAuthCookie, 0);
     localStorage.removeItem('auth_token');
     currentUser = null;
     updateAuthUI();
@@ -808,4 +810,33 @@ function boot() {
     window.refreshInboxBadge = refresh;
     window.__openInbox = openInbox;
     window.openMyMessages = openInbox;
+})();
+
+/* ===== 令牌写入 Cookie（AUTH_COOKIE_V1）：让直接点下载链接也能通过鉴权 ===== */
+(function () {
+    function setCookie(token) {
+        try {
+            var maxAge = token ? 604800 : 0;
+            document.cookie = 'auth_token=' + encodeURIComponent(token || '') +
+                '; Domain=jacksjz.qzz.io; Path=/; Max-Age=' + maxAge + '; SameSite=Lax; Secure';
+        } catch (e) {}
+    }
+
+    function sync() {
+        try {
+            setCookie(localStorage.getItem('auth_token') || '');
+        } catch (e) {}
+    }
+
+    // 启动时同步一次
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', sync);
+    else sync();
+
+    // 页面重新可见时同步（登录/退出后返回页面）
+    document.addEventListener('visibilitychange', function () {
+        if (!document.hidden) sync();
+    });
+
+    // 暴露给登录/退出流程调用
+    window.__syncAuthCookie = sync;
 })();
