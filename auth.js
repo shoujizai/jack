@@ -318,14 +318,73 @@ function logout() {
 }
 
 function showActivateModal() {
-    // 网页端已关闭激活：改到 SJZ 助手里用「订单号 + 设备码」激活，
-    // 后台可以在用户列表里看到订单号与设备码。
-    alert('请在 SJZ 助手中激活：登录 → 订单激活');
+    let modal = document.getElementById('activateModal');
+    if (modal) modal.remove();
+
+    const isCustomer = currentUser && currentUser.is_customer;
+    const serialCount = currentUser?.serial_numbers ? currentUser.serial_numbers.split(',').length : 0;
+    const title = isCustomer ? '添加密钥' : '订单激活';
+    const currentOrderId = currentUser?.order_id || '';
+    const currentSerial = currentUser?.serial_numbers || '';
+
+    modal = document.createElement('div');
+    modal.id = 'activateModal';
+    modal.className = 'auth-modal';
+    modal.innerHTML = `
+        <div class="auth-modal-content">
+            <button class="auth-close" onclick="closeActivateModal()">&times;</button>
+            <h2>${title}</h2>
+            <p style="color: var(--label-2); margin-bottom: 20px; font-size: 0.9rem;">
+                输入您的订单号和Switch序列号后4位，激活后可查看专属内容。<br>
+                一个订单最多绑定3个序列号。${isCustomer ? `<br>当前已有 ${serialCount} 个密钥。` : ''}
+            </p>
+            <form id="activateForm" onsubmit="handleActivateSubmit(event)">
+                <div class="auth-field">
+                    <label>订单号</label>
+                    <input type="text" id="activateOrderId" placeholder="请输入订单号" value="${currentOrderId}" required>
+                </div>
+                <div class="auth-field">
+                    <label>序列号后4位（多个用逗号分隔，最多3个）</label>
+                    <input type="text" id="activateSerial" placeholder="如：XKJ7 或 XKJ7,AB12,3F09" value="${currentSerial}" required>
+                </div>
+                <button type="submit" class="btn btn-primary auth-submit">${isCustomer ? '保存' : '激活'}</button>
+            </form>
+        </div>
+    `;
+    document.body.appendChild(modal);
 }
 
 function closeActivateModal() {
     const modal = document.getElementById('activateModal');
     if (modal) modal.remove();
+}
+
+async function handleActivateSubmit(event) {
+    event.preventDefault();
+    const orderId = document.getElementById('activateOrderId').value.trim();
+    const serialNumbers = document.getElementById('activateSerial').value.trim().toUpperCase();
+
+    const submitBtn = document.querySelector('#activateForm .auth-submit');
+    submitBtn.disabled = true;
+    submitBtn.textContent = '验证中...';
+
+    try {
+        const data = await api('/api/activate', {
+            method: 'POST',
+            body: JSON.stringify({ order_id: orderId, serial_numbers: serialNumbers }),
+        });
+        alert(currentUser.is_customer ? '密钥更新成功！' : '激活成功！');
+        currentUser.is_customer = true;
+        currentUser.order_id = orderId;
+        currentUser.serial_numbers = data.serial_numbers || serialNumbers;
+        closeActivateModal();
+        updateAuthUI();
+    } catch (e) {
+        alert(e.message);
+    } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = '激活';
+    }
 }
 
 async function loadComments() {
