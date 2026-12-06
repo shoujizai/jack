@@ -584,6 +584,11 @@ document.addEventListener('DOMContentLoaded', initAuth);
     }
 
     function lockDownloads() {
+        /* DOWNLOAD_GATE_OFF_V1：下载已公开，不再拦截 */
+        return;
+    }
+
+    function lockDownloadsDisabled() {
         document.addEventListener('click', function (e) {
             var a = e.target && e.target.closest ? e.target.closest('a,button') : null;
             if (!a) return;
