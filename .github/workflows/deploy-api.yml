@@ -29,7 +29,12 @@ jobs:
         run: npm run build
       - name: 检查产物
         run: test -f worker-dist/index.js && echo "产物大小 $(wc -c < worker-dist/index.js) 字节"
-      - name: 部署
+      # 用 wrangler 部署（读 api/wrangler.toml，直接编译 src/index.ts）。
+      # 不要再用 tools/deploy-cf.mjs：它按固定列表重写 bindings，
+      # 会把 SJZ_APP_SECRET 删掉、把 ADMIN_GATE_KEY 覆盖成空。
+      # wrangler 部署只更新代码，已有 Secret 会原样保留。
+      - name: 部署（wrangler）
+        working-directory: api
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: node tools/deploy-cf.mjs
+        run: npx wrangler deploy

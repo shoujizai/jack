@@ -1,5 +1,10 @@
 // 用 Cloudflare REST API 部署 Worker（不依赖 wrangler / 不需要 esbuild）
 // 用法：$env:CLOUDFLARE_API_TOKEN="xxx"; node tools/deploy-cf.mjs
+//
+// ⚠️ 这个脚本会按固定列表重写 Worker 的 bindings：
+//    · 不要把 SJZ_APP_SECRET / ADMIN_GATE_KEY 这类 Secret 写进列表；
+//    · 一旦把它们当成 plain_text 上传，就会盖掉已设置的 Secret；
+//    · CI 已经改用 wrangler 部署，这里只用作本地应急手段。
 import fs from 'node:fs';
 import https from 'node:https';
 import path from 'node:path';
@@ -172,7 +177,6 @@ const dbId = (toml.match(/database_id\s*=\s*"([^"]+)"/) || [])[1] || '';
 // 密钥优先来自环境变量；否则沿用线上现有绑定值（避免重置登录状态）
 let jwtSecret = process.env.JWT_SECRET_VALUE || strVar('JWT_SECRET');
 const orderUrl = strVar('ORDER_JSON_URL');
-const gateKey = process.env.ADMIN_GATE_KEY || strVar('ADMIN_GATE_KEY');
 
 // 仓库里没有密钥时，沿用线上已配置的值（否则会把登录密钥覆盖成空）
 if (!jwtSecret && accountId) {
@@ -195,7 +199,8 @@ bindings.push({ type: 'ai', name: 'AI' });
 if (dbId) bindings.push({ type: 'd1', name: 'DB', id: dbId });
 if (jwtSecret) bindings.push({ type: 'plain_text', name: 'JWT_SECRET', text: jwtSecret });
 if (orderUrl) bindings.push({ type: 'plain_text', name: 'ORDER_JSON_URL', text: orderUrl });
-if (gateKey) bindings.push({ type: 'plain_text', name: 'ADMIN_GATE_KEY', text: gateKey });
+// 注意：不要把 ADMIN_GATE_KEY / SJZ_APP_SECRET 写进 bindings。
+// 它们是 Worker Secret，上传新版本时会自动保留；写成 plain_text 反而会盖掉。
 
 const metadata = {
     main_module: 'index.js',
