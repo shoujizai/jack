@@ -190,7 +190,7 @@ const REG_IP_DAILY_MAX = 3; // 同一 IP 24 小时内最多注册的账号数
 
 type RateFields = { ip?: string; subject?: string; userId?: number };
 
-async function rateLimited(env: Env, kind: string, f: RateFields, windowSec = RATE_WINDOW_SEC): Promise<boolean> {
+async function rateCount(env: Env, kind: string, f: RateFields, windowSec = RATE_WINDOW_SEC): Promise<number> {
     const now = Math.floor(Date.now() / 1000);
     try {
         const row: any = await env.DB.prepare(
@@ -205,10 +205,14 @@ async function rateLimited(env: Env, kind: string, f: RateFields, windowSec = RA
             f.subject || '', f.subject || '',
             f.userId || 0, f.userId || 0
         ).first();
-        return ((row?.n || 0) > 0);
+        return Number(row?.n || 0);
     } catch (e) {
-        return false; // 表还没建好时不阻塞
+        return 0; // 表还没建好时不阻塞
     }
+}
+
+async function rateLimited(env: Env, kind: string, f: RateFields, windowSec = RATE_WINDOW_SEC): Promise<boolean> {
+    return (await rateCount(env, kind, f, windowSec)) > 0;
 }
 
 async function recordRateEvent(env: Env, kind: string, f: RateFields): Promise<void> {
@@ -495,11 +499,19 @@ export default {
         }
 
         // 后台口令：配置了 ADMIN_GATE_KEY 时，所有管理接口都要带 X-Admin-Key
-        if (path.startsWith('/api/admin/') && path !== '/api/admin/gate') {
+        // 注意必须放行 OPTIONS 预检：浏览器发预检时不带自定义头，
+        // 一旦这里拒绝，后台所有请求都会在 CORS 阶段就失败。
+        if (path.startsWith('/api/admin/') && path !== '/api/admin/gate' && request.method !== 'OPTIONS') {
             const gate = env.ADMIN_GATE_KEY;
             if (gate) {
+                // 口令可能很短，这里同样限流，防暴力枚举（与 /api/admin/gate 共用计数）
+                const gateIp = request.headers.get('CF-Connecting-IP') || '';
+                if ((await rateCount(env, 'gate', { ip: gateIp }, 3600)) >= 5) {
+                    return errorResponse('尝试次数过多，请 1 小时后再试', 429);
+                }
                 const provided = request.headers.get('X-Admin-Key') || '';
                 if (provided !== gate) {
+                    await recordRateEvent(env, 'gate', { ip: gateIp });
                     return jsonResponse({ error: '需要后台口令', code: 'gate' }, 403);
                 }
             }
@@ -1021,8 +1033,15 @@ export default {
                 if (!gate) {
                     return jsonResponse({ ok: true, gate: false, message: '未启用后台口令' });
                 }
+                // 口令可能很短（例如 6 位数字），必须限流，否则可以暴力枚举。
+                const gateIp = request.headers.get('CF-Connecting-IP') || '';
+                if ((await rateCount(env, 'gate', { ip: gateIp }, 3600)) >= 5) {
+                    return errorResponse('尝试次数过多，请 1 小时后再试', 429);
+                }
                 const body = (await request.json().catch(() => ({}))) as { key?: string };
-                if (String(body.key || '') !== gate) {
+                const provided = String(body.key || '').trim();
+                if (!provided || !timingSafeEqualHex(await hashPassword(provided), await hashPassword(gate))) {
+                    await recordRateEvent(env, 'gate', { ip: gateIp });
                     return errorResponse('口令不正确', 403);
                 }
                 return jsonResponse({ ok: true, gate: true });
@@ -1397,7 +1416,7 @@ export default {
                 // 限流：同 IP / 同目标账号 1 小时内最多 3 次
                 const recoverIp = request.headers.get('CF-Connecting-IP') || '';
                 const recoverSubject = `${nickname}|${account.toLowerCase()}`;
-                if (await rateLimited(env, 'recover', { ip: recoverIp, subject: recoverSubject }, 3600)) {
+                if ((await rateCount(env, 'recover', { ip: recoverIp, subject: recoverSubject }, 3600)) >= 5) {
                     return errorResponse('尝试次数过多，请 1 小时后再试', 429);
                 }
                 await recordRateEvent(env, 'recover', { ip: recoverIp, subject: recoverSubject });
