@@ -8,3 +8,7 @@ node_modules/
 
 # 后台口令（本地保存，别提交）
 .admin_gate_key
+
+# 订单号清单：绝不能进仓库（已泄露过一次）
+orders-flat.json
+orders.json
