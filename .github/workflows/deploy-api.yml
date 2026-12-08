@@ -20,6 +20,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
+      - name: 安装依赖
+        working-directory: api
+        run: npm ci
+      # 产物必须由源码现场编译：既保证和 api/src 一致，又是压缩混淆后的版本
+      - name: 编译 Worker（压缩混淆）
+        working-directory: api
+        run: npm run build
       - name: 检查产物
         run: test -f worker-dist/index.js && echo "产物大小 $(wc -c < worker-dist/index.js) 字节"
       - name: 部署

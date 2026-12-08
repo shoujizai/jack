@@ -161,12 +161,27 @@ function recoverPassword() {
         if (!nickname) return;
         var account = prompt('请输入手机号 或 邮箱');
         if (!account) return;
+        // 只靠昵称+账号就能改密码太危险（昵称是公开的），必须再证明一次身份：
+        // 有订单号就填订单号（激活过的账号），否则填旧密码。
+        var orderNo = prompt('请输入该账号绑定的订单号\n（没绑定订单号就点「取消」，改用旧密码）');
+        var oldPass = '';
+        if (orderNo === null || !orderNo.trim()) {
+            oldPass = prompt('请输入旧密码');
+            if (!oldPass) return;
+            orderNo = '';
+        }
         var newPass = prompt('请设置新密码（至少 6 位）');
         if (!newPass) return;
         fetch((window.API_BASE || '') + '/api/recover', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ nickname: nickname.trim(), account: account.trim(), new_password: newPass }),
+            body: JSON.stringify({
+                nickname: nickname.trim(),
+                account: account.trim(),
+                order_no: orderNo.trim(),
+                old_password: oldPass,
+                new_password: newPass,
+            }),
         })
             .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
             .then(function (res) {

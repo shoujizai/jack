@@ -5,3 +5,6 @@ node_modules/
 *.log
 .git/
 .local-data/
+
+# 后台口令（本地保存，别提交）
+.admin_gate_key

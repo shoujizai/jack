@@ -63,6 +63,14 @@ function isAdminEmail(email: string | null | undefined): boolean {
     return getRole(email) === 'admin';
 }
 
+// 评论匿名：对外只给一个稳定的化名（同一个用户固定同一个名字，方便看上下文），
+// 真实昵称/邮箱只在后台管理接口里可见。
+function anonymousNickname(userId: number): string {
+    let h = Math.imul(Number(userId) || 0, 2654435761) >>> 0;
+    h = (h ^ (h >>> 15)) >>> 0;
+    return '玩家' + String(h % 10000).padStart(4, '0');
+}
+
 // 能看高级分区的人：管理员、高级用户，以及在后台激活过订单的客户
 function hasPremiumAccess(user: User): boolean {
     const role = getRole(user.email);
@@ -152,6 +160,71 @@ async function hashPassword(password: string): Promise<string> {
     return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
+// 设备激活请求签名：SJZ 助手内置密钥，Worker 用同一个 SJZ_APP_SECRET 校验。
+// 只能提高脚本模拟成本，不能替代真正的设备证明。
+async function hmacSha256Hex(secret: string, message: string): Promise<string> {
+    const key = await crypto.subtle.importKey(
+        'raw',
+        new TextEncoder().encode(secret),
+        { name: 'HMAC', hash: 'SHA-256' },
+        false,
+        ['sign']
+    );
+    const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message));
+    return Array.from(new Uint8Array(sig)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+// 常量时间比较，避免用响应时间猜签名
+function timingSafeEqualHex(a: string, b: string): boolean {
+    if (a.length !== b.length) return false;
+    let diff = 0;
+    for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+    return diff === 0;
+}
+
+// ── 注册 / 激活冷却（12 分钟）──
+// 同一 IP、同一主体（手机号/邮箱/设备码）、同一账号，任意一条命中就拒绝。
+// 注册和激活分开计数：新用户注册完立刻去助手激活不会被误伤。
+const RATE_WINDOW_SEC = 12 * 60;
+const REG_IP_DAILY_MAX = 3; // 同一 IP 24 小时内最多注册的账号数
+
+type RateFields = { ip?: string; subject?: string; userId?: number };
+
+async function rateLimited(env: Env, kind: string, f: RateFields, windowSec = RATE_WINDOW_SEC): Promise<boolean> {
+    const now = Math.floor(Date.now() / 1000);
+    try {
+        const row: any = await env.DB.prepare(
+            `SELECT COUNT(*) AS n FROM rate_events
+              WHERE kind = ? AND ts > ?
+                AND ((? != '' AND ip = ?)
+                  OR (? != '' AND subject = ?)
+                  OR (? > 0 AND user_id = ?))`
+        ).bind(
+            kind, now - windowSec,
+            f.ip || '', f.ip || '',
+            f.subject || '', f.subject || '',
+            f.userId || 0, f.userId || 0
+        ).first();
+        return ((row?.n || 0) > 0);
+    } catch (e) {
+        return false; // 表还没建好时不阻塞
+    }
+}
+
+async function recordRateEvent(env: Env, kind: string, f: RateFields): Promise<void> {
+    const now = Math.floor(Date.now() / 1000);
+    try {
+        await env.DB.prepare(
+            'INSERT INTO rate_events (kind, ip, subject, user_id, ts) VALUES (?, ?, ?, ?, ?)'
+        ).bind(kind, f.ip || '', f.subject || '', f.userId || 0, now).run();
+        // 只留 3 天，表不会无限增长
+        await env.DB.prepare('DELETE FROM rate_events WHERE ts < ?')
+            .bind(now - 3 * 24 * 3600).run();
+    } catch (e) {
+        /* 忽略 */
+    }
+}
+
 async function generateToken(userId: number, secret: string): Promise<string> {
     const timestamp = Math.floor(Date.now() / 1000);
     const payload = `${userId}:${timestamp}:${Math.random().toString(36).substring(7)}`;
@@ -177,14 +250,6 @@ async function verifyToken(token: string, secret: string): Promise<number | null
     const tokenAge = Math.floor(Date.now() / 1000) - parseInt(timestamp);
     if (tokenAge > 7 * 24 * 60 * 60) return null;
     return parseInt(userId);
-}
-
-async function fetchOrderList(url: string): Promise<Record<string, any>> {
-    const response = await fetch(url);
-    if (!response.ok) {
-        throw new Error('Failed to fetch order list');
-    }
-    return await response.json() as Record<string, any>;
 }
 
 function jsonResponse(data: any, status = 200): Response {
@@ -297,6 +362,17 @@ async function ensureSchema(env: Env): Promise<boolean> {
         `CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT)`,
         `CREATE TABLE IF NOT EXISTS ai_usage (id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT, day TEXT, ts INTEGER, neurons REAL DEFAULT 0)`,
         `CREATE TABLE IF NOT EXISTS register_failures (id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT, ts INTEGER)`,
+        // 注册 / 激活事件：用于 12 分钟冷却 + 同 IP 监控
+        `CREATE TABLE IF NOT EXISTS rate_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind TEXT NOT NULL,
+            ip TEXT,
+            subject TEXT,
+            user_id INTEGER,
+            ts INTEGER
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_rate_events_kind ON rate_events(kind, ts)`,
+        `CREATE INDEX IF NOT EXISTS idx_rate_events_ip ON rate_events(kind, ip, ts)`,
         `CREATE TABLE IF NOT EXISTS messages (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id INTEGER NOT NULL,
@@ -314,6 +390,33 @@ async function ensureSchema(env: Env): Promise<boolean> {
             ts INTEGER
         )`,
         `CREATE INDEX IF NOT EXISTS idx_login_failures ON login_failures(email, ts)`,
+        // 设备激活：一个订单只能绑定一台设备；同一设备最多激活 3 次
+        `CREATE TABLE IF NOT EXISTS device_activations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_no TEXT NOT NULL,
+            user_id INTEGER NOT NULL,
+            device_id TEXT NOT NULL,
+            created_at INTEGER DEFAULT (strftime('%s','now'))
+        )`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS idx_device_act_order ON device_activations(order_no)`,
+        `CREATE INDEX IF NOT EXISTS idx_device_act_device ON device_activations(device_id)`,
+        `CREATE INDEX IF NOT EXISTS idx_device_act_user ON device_activations(user_id)`,
+        // 一次性 nonce：防止重放同一份签名请求
+        `CREATE TABLE IF NOT EXISTS device_nonces (
+            nonce TEXT PRIMARY KEY,
+            user_id INTEGER,
+            ts INTEGER
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_device_nonces_ts ON device_nonces(ts)`,
+        // 资深玩家的登录设备记录（最多 3 台）
+        `CREATE TABLE IF NOT EXISTS user_devices (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            device_id TEXT NOT NULL,
+            first_seen INTEGER DEFAULT (strftime('%s','now')),
+            last_seen INTEGER DEFAULT (strftime('%s','now'))
+        )`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS idx_user_devices ON user_devices(user_id, device_id)`,
     ];
     try {
         for (const sql of ddl) {
@@ -449,6 +552,23 @@ export default {
                 const LOCK_WINDOW = 12 * 60; // 12 分钟
                 const lockKey = rawPhoneCheck || String(body.email || '').trim().toLowerCase() || 'unknown';
                 const nowTs = Math.floor(Date.now() / 1000);
+                const clientIp = request.headers.get('CF-Connecting-IP') || '';
+
+                // ⓪ 12 分钟冷却：同一 IP 或同一手机号/邮箱只能注册一次
+                if (await rateLimited(env, 'register', { ip: clientIp, subject: lockKey })) {
+                    return errorResponse('12 分钟内只能注册一次，请稍后再试', 429);
+                }
+                // 同一 IP 24 小时内注册太多账号 → 直接拒绝（防批量注册）
+                try {
+                    const ipRow: any = await env.DB.prepare(
+                        "SELECT COUNT(*) AS n FROM rate_events WHERE kind = 'register' AND ip = ? AND ts > ?"
+                    ).bind(clientIp, nowTs - 24 * 3600).first();
+                    if ((ipRow?.n || 0) >= REG_IP_DAILY_MAX) {
+                        return errorResponse('同一网络注册的账号过多，请联系站长', 403);
+                    }
+                } catch (e) {
+                    /* 表不存在时跳过 */
+                }
 
                 // ① 12 分钟内失败过 → 锁定
                 try {
@@ -512,11 +632,12 @@ export default {
                     })(),
                     String((body as any).order_no || '').trim() || null
                 ).run();
+                const newUserId = (result.meta && (result.meta as any).last_row_id) || 0;
                     // 订单号选填：填了就直接激活成资深玩家
                 let activated = false;
                 let activateError = '';
                 if (rawOrderCheck) {
-                    const newId = (result.meta && (result.meta as any).last_row_id) || 0;
+                    const newId = newUserId;
                     let ord: any = null;
                     try {
                         ord = await env.DB.prepare('SELECT order_no, used_by FROM orders WHERE order_no = ?').bind(rawOrderCheck).first();
@@ -537,6 +658,7 @@ export default {
                         }
                     }
                 }
+                await recordRateEvent(env, 'register', { ip: clientIp, subject: lockKey, userId: newUserId });
                 return jsonResponse({ success: true, message: activated ? '注册成功，已激活为资深玩家' : '注册成功', activated, activate_error: activateError });
                 } catch (e: any) {
                     if (e.message?.includes('UNIQUE constraint')) {
@@ -594,6 +716,37 @@ export default {
                 if (user.banned_until && user.banned_until > nowSec) {
                     return errorResponse('账号已被封禁，如有疑问请联系站长', 403);
                 }
+
+                // 资深玩家设备数限制：SJZ 登录会带 PRODINFO 设备码。
+                // 换新设备登录会记录设备码；已记录 3 台后再来新设备直接拒绝。
+                // 判定用 effectiveRole，后台手动设为 premium 也算。
+                const loginDeviceId = String((body as any).device_id || '').trim().toUpperCase();
+                const loginRole = effectiveRole(user);
+                const loginPrivileged = loginRole === 'premium' || loginRole === 'admin' || hasPremiumAccess(user);
+                if (loginDeviceId && /^XJJ[0-9]{8,14}$/.test(loginDeviceId)
+                    && loginPrivileged && loginRole !== 'admin' && !isAdminEmail(user.email)) {
+                    try {
+                        const devices: any = await env.DB.prepare(
+                            'SELECT device_id FROM user_devices WHERE user_id = ?'
+                        ).bind(user.id).all();
+                        const deviceIds: string[] = (devices.results || []).map((d: any) => String(d.device_id));
+                        if (!deviceIds.includes(loginDeviceId)) {
+                            if (deviceIds.length >= 3) {
+                                return errorResponse('该账号已绑定 3 台设备，无法在新设备登录', 403);
+                            }
+                            await env.DB.prepare(
+                                'INSERT OR IGNORE INTO user_devices (user_id, device_id, first_seen, last_seen) VALUES (?, ?, ?, ?)'
+                            ).bind(user.id, loginDeviceId, nowSec, nowSec).run();
+                        } else {
+                            await env.DB.prepare(
+                                'UPDATE user_devices SET last_seen = ? WHERE user_id = ? AND device_id = ?'
+                            ).bind(nowSec, user.id, loginDeviceId).run();
+                        }
+                    } catch (e) {
+                        /* 表未建好时不阻塞登录 */
+                    }
+                }
+
                 const token = await generateToken(user.id, env.JWT_SECRET);
                 await env.DB.prepare('UPDATE users SET last_login = ? WHERE id = ?')
                     .bind(Math.floor(Date.now() / 1000), user.id).run();
@@ -607,7 +760,10 @@ export default {
                         is_customer: user.is_customer === 1,
                         is_admin: isAdminEmail(user.email),
                         role: effectiveRole(user),
-                        is_premium: hasPremiumAccess(user),
+                        is_premium: hasPremiumAccess(user)
+                            || effectiveRole(user) === 'premium'
+                            || effectiveRole(user) === 'admin',
+                        order_id: user.order_id,
                     },
                 });
             }
@@ -624,7 +780,9 @@ export default {
                     is_customer: user.is_customer === 1,
                     is_admin: isAdminEmail(user.email),
                     role: effectiveRole(user),
-                    is_premium: hasPremiumAccess(user),
+                    is_premium: hasPremiumAccess(user)
+                        || effectiveRole(user) === 'premium'
+                        || effectiveRole(user) === 'admin',
                     registration_open: REGISTRATION_OPEN,
                     order_id: user.order_id,
                     serial_numbers: user.serial_numbers,
@@ -633,70 +791,156 @@ export default {
 
 
             /* 激活：订单号必须在名单内且未被使用 → 升级为资深玩家 */
+            // 网页端不再提供激活：统一改用 SJZ 助手的设备激活接口
+            // （订单号 + PRODINFO 设备码 + HMAC 签名，见 /api/device/activate）。
             if (path === '/api/activate' && request.method === 'POST') {
+                return errorResponse('请在 SJZ 助手中激活：登录 → 订单激活', 403);
+            }
+
+            // 小程序（SJZ 助手）专用设备激活接口
+            // 请求体：{ order_no, device_id, ts, nonce, sign }
+            // sign = HMAC-SHA256(SJZ_APP_SECRET, `${order_no}\n${device_id}\n${ts}\n${nonce}`)
+            if (path === '/api/device/activate' && request.method === 'POST') {
                 const user = await getUserFromRequest(request, env);
                 if (!user) return errorResponse('请先登录', 401);
 
+                const secret = String((env as any).SJZ_APP_SECRET || '');
+                if (!secret) return errorResponse('服务端未配置设备激活密钥', 503);
+
                 const body = await request.json() as any;
-                const orderNo = String(body.order_id || '').trim();
+                const orderNo = String(body.order_no || '').trim();
+                const deviceId = String(body.device_id || '').trim().toUpperCase();
+                const ts = Number(body.ts || 0);
+                const nonce = String(body.nonce || '').trim();
+                const sign = String(body.sign || '').trim().toLowerCase();
+
                 if (!orderNo) return errorResponse('请填写订单号');
+                if (!/^XJJ[0-9]{8,14}$/.test(deviceId)) return errorResponse('设备码格式不正确');
+                if (nonce.length < 16 || nonce.length > 64) return errorResponse('请求无效');
 
                 const nowTs = Math.floor(Date.now() / 1000);
+                if (!ts || Math.abs(nowTs - ts) > 300) {
+                    return errorResponse('请求已过期，请检查主机时间', 400);
+                }
+
+                const expected = await hmacSha256Hex(
+                    secret,
+                    `${orderNo}\n${deviceId}\n${ts}\n${nonce}`
+                );
+                // 每台主机一把派生密钥：deviceKey = HMAC(MASTER, "sjz-device-v1|" + deviceId)
+                // 助手用 deviceKey 签名，抓到的 sign 换个设备码立刻失效。
+                const deviceKey = await hmacSha256Hex(secret, `sjz-device-v1|${deviceId}`);
+                const expectedDevice = await hmacSha256Hex(
+                    deviceKey,
+                    `${orderNo}\n${deviceId}\n${ts}\n${nonce}`
+                );
+                const legacyOn = String((env as any).SJZ_ALLOW_LEGACY_SIGN || '') === '1';
+                const legacyOk = legacyOn && timingSafeEqualHex(expected, sign);
+                if (!timingSafeEqualHex(expectedDevice, sign) && !legacyOk) {
+                    return errorResponse('请求签名无效', 403);
+                }
+
+                // ⓪ 12 分钟冷却：同一 IP / 同一设备码 / 同一账号只能激活一次
+                const actIp = request.headers.get('CF-Connecting-IP') || '';
+                if (await rateLimited(env, 'activate', { ip: actIp, subject: deviceId, userId: user.id })) {
+                    return errorResponse('12 分钟内只能激活一次，请稍后再试', 429);
+                }
+
+                // nonce 一次性：同一份签名请求不能重放
+                try {
+                    const ins: any = await env.DB.prepare(
+                        'INSERT OR IGNORE INTO device_nonces (nonce, user_id, ts) VALUES (?, ?, ?)'
+                    ).bind(nonce, user.id, nowTs).run();
+                    if (!ins?.meta || Number(ins.meta.changes || 0) === 0) {
+                        return errorResponse('请求已使用，请重试', 409);
+                    }
+                    // 顺手清理 10 分钟前的 nonce，表不会无限增长
+                    await env.DB.prepare('DELETE FROM device_nonces WHERE ts < ?')
+                        .bind(nowTs - 600).run();
+                } catch (e) {
+                    /* 表还没建好时不阻塞主流程 */
+                }
 
                 // ① 订单号必须在名单里
                 let orderRow: any = null;
                 try {
-                    orderRow = await env.DB.prepare('SELECT order_no, used_by FROM orders WHERE order_no = ?').bind(orderNo).first();
+                    orderRow = await env.DB.prepare(
+                        'SELECT order_no, used_by FROM orders WHERE order_no = ?'
+                    ).bind(orderNo).first();
                 } catch (e) {
                     orderRow = null;
                 }
-                if (!orderRow) {
-                    try {
-                        await env.DB.prepare('INSERT INTO activate_failures (user_id, ts) VALUES (?, ?)').bind(user.id, nowTs).run();
-                        const fails: any = await env.DB.prepare(
-                            'SELECT COUNT(*) AS n FROM activate_failures WHERE user_id = ? AND ts > ?'
-                        ).bind(user.id, nowTs - 30 * 24 * 3600).first();
-                        if ((fails?.n || 0) >= 5) {
-                            await env.DB.prepare('UPDATE users SET suspicious = 1 WHERE id = ?').bind(user.id).run();
-                        }
-                    } catch (e) {
-                        /* 忽略 */
-                    }
-                    return errorResponse('订单号不存在');
-                }
+                if (!orderRow) return errorResponse('订单号不存在');
 
-                // ② 订单号不能被别人占用
+                // ② 订单号不能已被其他账号占用
                 if (orderRow.used_by && Number(orderRow.used_by) !== Number(user.id)) {
                     return errorResponse('该订单号已被其他用户激活');
                 }
+                const taken = await env.DB.prepare(
+                    'SELECT id FROM users WHERE order_id = ? AND id != ?'
+                ).bind(orderNo, user.id).first();
+                if (taken) return errorResponse('该订单号已被其他用户激活');
 
-                // ③ 同一个订单号不能被多个账号绑定
-                const taken = await env.DB.prepare('SELECT id FROM users WHERE order_id = ? AND id != ?').bind(orderNo, user.id).first();
-                if (taken) {
-                    return errorResponse('该订单号已被其他用户激活');
+                // ③ 同一订单不能绑定多台设备；同一设备最多激活 3 次
+                const dup: any = await env.DB.prepare(
+                    'SELECT id FROM device_activations WHERE order_no = ?'
+                ).bind(orderNo).first();
+                if (dup) return errorResponse('该订单号已被激活');
+                const usedByDevice: any = await env.DB.prepare(
+                    'SELECT COUNT(*) AS n FROM device_activations WHERE device_id = ?'
+                ).bind(deviceId).first();
+                if ((usedByDevice?.n || 0) >= 3) {
+                    return errorResponse('该设备激活次数已达上限');
                 }
 
-                // ④ 写入序列号（最多 5 个）
-                const rawSerials = Array.isArray(body.serial_numbers) ? body.serial_numbers : [];
-                const cleanedSerials = rawSerials.map((x: any) => String(x).trim()).filter((x: string) => x.length > 0).slice(0, 5);
-                if (cleanedSerials.length > 5) return errorResponse('序列号最多 5 个');
+                // ④ 记录设备激活（order_no 唯一索引兜底并发）
+                try {
+                    await env.DB.prepare(
+                        'INSERT INTO device_activations (order_no, user_id, device_id) VALUES (?, ?, ?)'
+                    ).bind(orderNo, user.id, deviceId).run();
+                } catch (e: any) {
+                    if (String(e?.message || '').includes('UNIQUE')) {
+                        return errorResponse('该订单号已被激活');
+                    }
+                    throw e;
+                }
+
+                // ⑤ 更新账号：保留已有设备码，追加本次设备码（最多 3 个）
+                const existing = String(user.serial_numbers || '')
+                    .split(',')
+                    .map(s => s.trim())
+                    .filter(Boolean);
+                if (!existing.includes(deviceId)) existing.push(deviceId);
+                const serials = existing.slice(-3);
 
                 await env.DB.prepare(
                     "UPDATE users SET role_override = 'premium', is_customer = 0, order_id = ?, serial_numbers = ?, suspicious = 0 WHERE id = ?"
-                ).bind(orderNo, cleanedSerials.join(','), user.id).run();
+                ).bind(orderNo, serials.join(','), user.id).run();
 
-                // ⑤ 标记订单已被使用
                 try {
-                    await env.DB.prepare('UPDATE orders SET used_by = ? WHERE order_no = ?').bind(user.id, orderNo).run();
+                    await env.DB.prepare('UPDATE orders SET used_by = ? WHERE order_no = ?')
+                        .bind(user.id, orderNo).run();
                 } catch (e) {
                     /* 忽略 */
                 }
 
+                // 激活设备也计入登录设备列表，避免激活后又因“新设备”被登录限制卡住。
+                try {
+                    await env.DB.prepare(
+                        'INSERT OR IGNORE INTO user_devices (user_id, device_id, first_seen, last_seen) VALUES (?, ?, ?, ?)'
+                    ).bind(user.id, deviceId, Math.floor(Date.now() / 1000), Math.floor(Date.now() / 1000)).run();
+                } catch (e) {
+                    /* 表未建好时忽略 */
+                }
+
+                await recordRateEvent(env, 'activate', { ip: actIp, subject: deviceId, userId: user.id });
                 return jsonResponse({
                     success: true,
                     message: '激活成功，你已成为资深玩家',
                     role: 'premium',
-                    serial_numbers: cleanedSerials,
+                    order_no: orderNo,
+                    device_id: deviceId,
+                    serial_numbers: serials,
                 });
             }
 
@@ -704,14 +948,23 @@ export default {
                 const pageId = url.searchParams.get('page') || 'index';
                 const limit = parseInt(url.searchParams.get('limit') || '50');
                 const comments = await env.DB.prepare(`
-                    SELECT c.id, c.user_id, c.page_id, c.content, c.created_at, u.nickname, u.email
+                    SELECT c.id, c.user_id, c.page_id, c.content, c.created_at, u.nickname
                     FROM comments c
                     JOIN users u ON c.user_id = u.id
                     WHERE c.page_id = ?
                     ORDER BY c.created_at DESC
                     LIMIT ?
-                `).bind(pageId, limit).all<Comment>();
-                return jsonResponse({ comments: comments.results });
+                `).bind(pageId, limit).all<any>();
+                // 不把真实昵称/邮箱发给前台：统一换成稳定化名
+                const safe = (comments.results || []).map((c: any) => ({
+                    id: c.id,
+                    user_id: c.user_id,
+                    page_id: c.page_id,
+                    content: c.content,
+                    created_at: c.created_at,
+                    nickname: anonymousNickname(Number(c.user_id)),
+                }));
+                return jsonResponse({ comments: safe });
             }
 
             if (path === '/api/comments' && request.method === 'POST') {
@@ -719,11 +972,11 @@ export default {
                 if (!user) {
                     return errorResponse('请先登录', 401);
                 }
-                // 只有资深玩家（premium）/管理员 才能评论；普通玩家需要先激活
-                const commentRole = (user as any).role || 'player';
-                const canComment =
-                    (user as any).is_admin === 1 || commentRole === 'admin' || commentRole === 'premium';
-                if (!canComment) {
+                // 只有资深玩家（premium）/管理员 才能评论；普通玩家需要先激活。
+                // 用 effectiveRole 判定（role_override 优先，其次邮箱白名单），
+                // 不能直接读 user.role —— users 表里没有这个字段。
+                const commentRole = effectiveRole(user);
+                if (commentRole !== 'admin' && commentRole !== 'premium' && !hasPremiumAccess(user)) {
                     return errorResponse('激活后才能评论', 403);
                 }
                 const body = await request.json() as { page_id: string; content: string };
@@ -915,7 +1168,10 @@ export default {
                 const admin = await requireAdmin(request, env);
                 if (admin instanceof Response) return admin;
                 const rows = await env.DB.prepare(
-                    'SELECT id, email, nickname, phone, is_customer, order_id, serial_numbers, created_at, last_login, banned_until, role_override, suspicious FROM users ORDER BY COALESCE(suspicious,0) DESC, id DESC'
+                    "SELECT u.id, u.email, u.nickname, u.phone, u.is_customer, u.order_id, u.serial_numbers, u.created_at, u.last_login, u.banned_until, u.role_override, u.suspicious, " +
+                    "(SELECT d.device_id FROM device_activations d WHERE d.user_id = u.id ORDER BY d.id DESC LIMIT 1) AS device_id, " +
+                    "(SELECT GROUP_CONCAT(dv.device_id, ',') FROM user_devices dv WHERE dv.user_id = u.id) AS device_ids " +
+                    "FROM users u ORDER BY COALESCE(u.suspicious,0) DESC, u.id DESC"
                 ).all();
                 const users = (rows.results || []).map((u: any) => ({ ...u, role: effectiveRole(u) }));
                 return jsonResponse({ users });
@@ -1126,16 +1382,45 @@ export default {
                 const nickname = String(body.nickname || '').trim();
                 const account = String(body.account || '').trim();
                 const newPassword = String(body.new_password || '');
+                const proofOrder = String(body.order_no || '').trim();
+                const oldPassword = String(body.old_password || '');
+
                 if (!nickname) return errorResponse('请填写昵称');
                 if (!account) return errorResponse('请填写手机号或邮箱');
                 if (newPassword.length < 6) return errorResponse('新密码至少 6 位');
+                // 只靠「昵称 + 账号」就能改密码等于白送账号：昵称是公开的，
+                // 账号（邮箱）也经常能从别处拿到。必须再叠一道只有本人才有的凭证。
+                if (!proofOrder && !oldPassword) {
+                    return errorResponse('需要验证身份：请填写该账号的订单号或旧密码', 403);
+                }
+
+                // 限流：同 IP / 同目标账号 1 小时内最多 3 次
+                const recoverIp = request.headers.get('CF-Connecting-IP') || '';
+                const recoverSubject = `${nickname}|${account.toLowerCase()}`;
+                if (await rateLimited(env, 'recover', { ip: recoverIp, subject: recoverSubject }, 3600)) {
+                    return errorResponse('尝试次数过多，请 1 小时后再试', 429);
+                }
+                await recordRateEvent(env, 'recover', { ip: recoverIp, subject: recoverSubject });
 
                 const isPhone = /^1\d{10}$/.test(account);
                 const stmt = isPhone
-                    ? env.DB.prepare('SELECT id FROM users WHERE nickname = ? AND phone = ?').bind(nickname, account)
-                    : env.DB.prepare('SELECT id FROM users WHERE nickname = ? AND lower(email) = lower(?)').bind(nickname, account);
+                    ? env.DB.prepare('SELECT id, email, order_id, password_hash FROM users WHERE nickname = ? AND phone = ?').bind(nickname, account)
+                    : env.DB.prepare('SELECT id, email, order_id, password_hash FROM users WHERE nickname = ? AND lower(email) = lower(?)').bind(nickname, account);
                 const found: any = await stmt.first();
                 if (!found) return errorResponse('昵称与账号不匹配', 403);
+
+                // 管理员账号永不支持自助重置（邮箱是公开信息，避免后台被接管）
+                if (isAdminEmail(found.email)) {
+                    return errorResponse('管理员账号不支持自助重置，请联系站长', 403);
+                }
+
+                const oldHash = oldPassword ? await hashPassword(oldPassword) : '';
+                const proofOk =
+                    (oldHash !== '' && oldHash === String(found.password_hash || '')) ||
+                    (proofOrder !== '' && String(found.order_id || '') === proofOrder);
+                if (!proofOk) {
+                    return errorResponse('身份验证失败：订单号或旧密码不正确', 403);
+                }
 
                 const hash = await hashPassword(newPassword);
                 await env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(hash, found.id).run();
@@ -1522,54 +1807,28 @@ try {
                 });
             }
 
-            if (path === '/api/verify-order' && request.method === 'POST') {
-                const body = await request.json() as { order_id: string };
-                if (!body.order_id) {
-                    return errorResponse('订单号不能为空');
-                }
-                const orderList = await fetchOrderList(env.ORDER_JSON_URL);
-                const exists = body.order_id in orderList;
-                return jsonResponse({ exists });
+            // 订单校验接口已下线：无鉴权 + 无限流的话就是「订单号枚举器」，
+            // 任何人都能把 5618 个有效订单号试出来。前端也已经不再调用。
+            if (path === '/api/verify-order') {
+                return errorResponse('Not Found', 404);
             }
 
             if (path === '/api/health' && request.method === 'GET') {
+                // 只给最低限度的存活信息 + 后台页要用的 gate 开关，
+                // 不再暴露表名、绑定、白名单等内部结构。
                 const result: any = {
                     ok: true,
                     service: 'jack-blog',
                     code_version: CODE_VERSION,
                     time: Math.floor(Date.now() / 1000),
+                    gate: !!env.ADMIN_GATE_KEY,
                     db: 'unknown',
-                    tables: [] as string[],
-                    // 版本指纹：用于确认线上跑的是不是最新代码
-                    features: {
-                        whitelist_login_only: !REGISTRATION_OPEN,
-                        allowed_email_count: Object.keys(ROLE_BY_EMAIL).length,
-                        roles: Object.values(ROLE_BY_EMAIL),
-                        has_is_admin: true,
-                        has_roles: true,
-                        has_comment_limit: false,
-                        has_admin_api: true,
-                        has_pages_table: false,
-                        admin_gate: !!env.ADMIN_GATE_KEY,
-                        login_lockout: true,
-                    },
-                    env: {
-                        hasDb: !!env.DB,
-                        hasSecret: !!env.JWT_SECRET,
-                        hasOrderUrl: !!env.ORDER_JSON_URL,
-                    },
                 };
                 try {
-                    const tables = await env.DB.prepare(
-                        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'"
-                    ).all();
-                    result.db = 'connected';
-                    result.tables = (tables.results || []).map((t: any) => t.name);
-                    result.features.has_pages_table = result.tables.indexOf('pages') !== -1;
+                    const row: any = await env.DB.prepare('SELECT 1 AS ok').first();
+                    result.db = row?.ok ? 'connected' : 'unknown';
                 } catch (e: any) {
-                    result.ok = false;
-                    result.db = 'error';
-                    result.error = e.message;
+                    result.db = 'unknown';
                 }
                 return jsonResponse(result);
             }

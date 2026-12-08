@@ -2163,15 +2163,10 @@
                     return r.json();
                 })
                 .then(function (h) {
-                    gateOn = !!(h && h.features && h.features.admin_gate);
+                    // 新版接口返回顶层 gate；旧版在 features.admin_gate，两个都认
+                    gateOn = !!(h && (h.gate === true || (h.features && h.features.admin_gate)));
                     var fresh = warnIfOldApi(h && h.code_version);
                     bootStep('health 完成：版本=' + (h && h.code_version ? h.code_version : '无') + '，口令=' + (gateOn ? '开' : '关'));
-                    if (fresh && h && h.features && h.features.has_admin_api === false) {
-                        showApiProblem(
-                            '当前接口是旧版（没有后台管理接口），概览/页面/用户都会失败。' +
-                                '请点右侧按钮切到本地接口（先双击「本地运行接口.cmd」），或双击「一键上线.cmd」更新线上。'
-                        );
-                    }
                     if (gateOn && !savedGateKey()) {
                         showGate();
                         return;
