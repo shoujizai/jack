@@ -501,16 +501,22 @@ export default {
         // 后台口令：配置了 ADMIN_GATE_KEY 时，所有管理接口都要带 X-Admin-Key
         // 注意必须放行 OPTIONS 预检：浏览器发预检时不带自定义头，
         // 一旦这里拒绝，后台所有请求都会在 CORS 阶段就失败。
+        // 另外：已经用管理员账号登录过的请求直接放行 —— 口令只是防止后台入口被乱试，
+        // 不应该把管理员本人锁在外面。
         if (path.startsWith('/api/admin/') && path !== '/api/admin/gate' && request.method !== 'OPTIONS') {
             const gate = env.ADMIN_GATE_KEY;
             if (gate) {
-                // 口令可能很短，这里同样限流，防暴力枚举（与 /api/admin/gate 共用计数）
-                const gateIp = request.headers.get('CF-Connecting-IP') || '';
-                if ((await rateCount(env, 'gate', { ip: gateIp }, 3600)) >= 5) {
-                    return errorResponse('尝试次数过多，请 1 小时后再试', 429);
+                let gateOk = (request.headers.get('X-Admin-Key') || '') === gate;
+                if (!gateOk) {
+                    const maybeAdmin = await getUserFromRequest(request, env);
+                    gateOk = !!maybeAdmin && isAdminEmail(maybeAdmin.email)
+                        && (!maybeAdmin.banned_until || maybeAdmin.banned_until <= Math.floor(Date.now() / 1000));
                 }
-                const provided = request.headers.get('X-Admin-Key') || '';
-                if (provided !== gate) {
+                if (!gateOk) {
+                    const gateIp = request.headers.get('CF-Connecting-IP') || '';
+                    if ((await rateCount(env, 'gate', { ip: gateIp }, 3600)) >= 10) {
+                        return errorResponse('尝试次数过多，请 1 小时后再试（管理员可直接在下方登录）', 429);
+                    }
                     await recordRateEvent(env, 'gate', { ip: gateIp });
                     return jsonResponse({ error: '需要后台口令', code: 'gate' }, 403);
                 }
@@ -1033,18 +1039,23 @@ export default {
                 if (!gate) {
                     return jsonResponse({ ok: true, gate: false, message: '未启用后台口令' });
                 }
-                // 口令可能很短（例如 6 位数字），必须限流，否则可以暴力枚举。
-                const gateIp = request.headers.get('CF-Connecting-IP') || '';
-                if ((await rateCount(env, 'gate', { ip: gateIp }, 3600)) >= 5) {
-                    return errorResponse('尝试次数过多，请 1 小时后再试', 429);
-                }
                 const body = (await request.json().catch(() => ({}))) as { key?: string };
                 const provided = String(body.key || '').trim();
-                if (!provided || !timingSafeEqualHex(await hashPassword(provided), await hashPassword(gate))) {
-                    await recordRateEvent(env, 'gate', { ip: gateIp });
-                    return errorResponse('口令不正确', 403);
+                if (provided && provided === gate) {
+                    return jsonResponse({ ok: true, gate: true });
                 }
-                return jsonResponse({ ok: true, gate: true });
+                // 已经登录的管理员：即使口令尝试次数被限流，也允许进入（走登录态）。
+                const maybeAdmin = await getUserFromRequest(request, env);
+                if (maybeAdmin && isAdminEmail(maybeAdmin.email)) {
+                    return jsonResponse({ ok: true, gate: true, via: 'admin-token' });
+                }
+                // 口令可能很短（例如 6 位数字），必须限流，否则可以暴力枚举。
+                const gateIp = request.headers.get('CF-Connecting-IP') || '';
+                if ((await rateCount(env, 'gate', { ip: gateIp }, 3600)) >= 10) {
+                    return errorResponse('尝试次数过多，请 1 小时后再试（管理员可直接登录后台）', 429);
+                }
+                await recordRateEvent(env, 'gate', { ip: gateIp });
+                return errorResponse('口令不正确', 403);
             }
 
             /* ================= 页面（方块化内容） ================= */

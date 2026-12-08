@@ -518,6 +518,8 @@
         var token = localStorage.getItem('auth_token') || '';
         var me = null;
         var gateOn = false;
+        // 口令被限流时置 true：不再弹回口令页，直接走账号登录
+        var gateLocked = false;
         var apiCodeVersion = '';
         var requestLog = [];
         var bootSteps = [];
@@ -861,11 +863,18 @@
             })
                 .then(function (res) {
                     return res.json().then(function (data) {
-                        return { ok: res.ok, data: data };
+                        return { ok: res.ok, status: res.status, data: data };
                     });
                 })
                 .then(function (r) {
                     if (!r.ok) {
+                        if (r.status === 429) {
+                            // 口令被限流：直接走账号登录（登录后管理接口认“管理员 token”）
+                            gateLocked = true;
+                            toast('口令尝试过多，已切到账号登录', true);
+                            showLogin();
+                            return;
+                        }
                         toast((r.data && r.data.error) || '口令不正确', true);
                         return;
                     }
@@ -896,7 +905,7 @@
 
         function showLogin() {
             // 启用了后台口令且还没输入过 → 先显示口令页
-            if (gateOn && !savedGateKey()) {
+            if (gateOn && !gateLocked && !savedGateKey()) {
                 showGate();
                 return;
             }
