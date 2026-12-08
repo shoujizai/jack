@@ -612,16 +612,7 @@ export default {
                     /* 表不存在时跳过 */
                 }
 
-                // ② 订单必须在名单里，且未被使用
-                if (rawOrderCheck) {
-                    let exists: any = null;
-                    try {
-                        exists = await env.DB.prepare('SELECT order_no, used_by FROM orders WHERE order_no = ?').bind(rawOrderCheck).first();
-                    } catch (e) {
-                        exists = null;
-                    }
-                }
-
+                // ② 注册不再处理订单号（激活只能在助手里按设备完成）
                 // ③ 手机号不能重复注册
                 if (rawPhoneCheck) {
                     const dup = await env.DB.prepare('SELECT id FROM users WHERE phone = ?').bind(rawPhoneCheck).first();
@@ -660,36 +651,18 @@ export default {
                         const p = String((body as any).phone || '').trim();
                         return /^1\d{10}$/.test(p) ? p : null;
                     })(),
-                    String((body as any).order_no || '').trim() || null
+                    // 订单号不再在注册时使用：激活必须在助手里按设备完成，
+                    // 否则网页上一张订单可以激活任意多个账号（不绑设备）。
+                    null
                 ).run();
                 const newUserId = (result.meta && (result.meta as any).last_row_id) || 0;
-                    // 订单号选填：填了就直接激活成资深玩家
-                let activated = false;
-                let activateError = '';
-                if (rawOrderCheck) {
-                    const newId = newUserId;
-                    let ord: any = null;
-                    try {
-                        ord = await env.DB.prepare('SELECT order_no, used_by FROM orders WHERE order_no = ?').bind(rawOrderCheck).first();
-                    } catch (e) {
-                        ord = null;
-                    }
-                    if (!ord) {
-                        activateError = '订单号不存在，账号已创建为游戏玩家，可稍后激活';
-                    } else if (ord.used_by) {
-                        activateError = '该订单号已被使用，账号已创建为游戏玩家';
-                    } else if (newId) {
-                        try {
-                            await env.DB.prepare("UPDATE users SET role_override = 'premium', order_id = ? WHERE id = ?").bind(rawOrderCheck, newId).run();
-                            await env.DB.prepare('UPDATE orders SET used_by = ? WHERE order_no = ?').bind(newId, rawOrderCheck).run();
-                            activated = true;
-                        } catch (e) {
-                            activateError = '激活失败，可稍后重试';
-                        }
-                    }
-                }
                 await recordRateEvent(env, 'register', { ip: clientIp, subject: lockKey, userId: newUserId });
-                return jsonResponse({ success: true, message: activated ? '注册成功，已激活为资深玩家' : '注册成功', activated, activate_error: activateError });
+                return jsonResponse({
+                    success: true,
+                    message: '注册成功',
+                    activated: false,
+                    activate_error: rawOrderCheck ? '请到 SJZ 助手中激活：登录 → 订单激活（设备）' : '',
+                });
                 } catch (e: any) {
                     if (e.message?.includes('UNIQUE constraint')) {
                         return errorResponse('该邮箱已被注册');
@@ -925,7 +898,7 @@ export default {
                 ).bind(orderNo, user.id).first();
                 if (taken) return errorResponse('该订单号已被其他用户激活');
 
-                // ③ 同一订单不能绑定多台设备；同一设备最多激活 3 次
+                // ③ 一个订单只能绑一个用户；一台设备也只能绑一个用户
                 const dup: any = await env.DB.prepare(
                     'SELECT id FROM device_activations WHERE order_no = ?'
                 ).bind(orderNo).first();
@@ -933,8 +906,8 @@ export default {
                 const usedByDevice: any = await env.DB.prepare(
                     'SELECT COUNT(*) AS n FROM device_activations WHERE device_id = ?'
                 ).bind(deviceId).first();
-                if ((usedByDevice?.n || 0) >= 3) {
-                    return errorResponse('该设备激活次数已达上限');
+                if ((usedByDevice?.n || 0) >= 1) {
+                    return errorResponse('该设备已经绑定过其它账号，一台设备只能激活一个订单');
                 }
 
                 // ④ 记录设备激活（order_no 唯一索引兜底并发）

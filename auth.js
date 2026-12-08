@@ -243,7 +243,7 @@ function recoverPassword() {
                     <input type="text" id="authEmail" placeholder="${type === 'register' ? '手机号或邮箱' : '昵称 / 手机号 / 邮箱'}" required>
                 </div>
                 <div class="auth-field">
-                    ${type === 'register' ? '<div class="auth-field"><label>订单号（选填，填了立即激活）</label><input type="text" id="authOrderNo" placeholder="有订单号就填，没有可以空着"></div>' : ''}
+                    ${type === 'register' ? '<div class="auth-field"><label>订单号在游戏机助手里激活</label><input type="text" id="authOrderNo" placeholder="注册后到 SJZ 助手 → 订单激活（设备）" disabled></div>' : ''}
             <label>密码</label>
                     <input type="password" id="authPassword" placeholder="请输入密码" required minlength="6">
                 </div>
