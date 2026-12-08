@@ -152,6 +152,18 @@ function loginQuery(env: Env, account: string, passwordHash: string) {
     return env.DB.prepare('SELECT * FROM users WHERE nickname = ? AND password_hash = ?').bind(acc, passwordHash);
 }
 
+// 只按账号标识查 id（不带密码），用于把邮箱/手机号/昵称三种写法归一到同一个锁定 key
+function userLookupQuery(env: Env, account: string) {
+    const acc = account.trim();
+    if (/^1\d{10}$/.test(acc)) {
+        return env.DB.prepare('SELECT id FROM users WHERE phone = ?').bind(acc);
+    }
+    if (acc.indexOf('@') !== -1) {
+        return env.DB.prepare('SELECT id FROM users WHERE lower(email) = lower(?)').bind(acc);
+    }
+    return env.DB.prepare('SELECT id FROM users WHERE nickname = ?').bind(acc);
+}
+
 async function hashPassword(password: string): Promise<string> {
     const encoder = new TextEncoder();
     const data = encoder.encode(password);
@@ -694,16 +706,29 @@ export default {
                 // 邀请制期间，只允许白名单邮箱登录
                 /* 已开放注册，不再限制邮箱白名单 */
 
-                // 暴力破解保护：同一邮箱 15 分钟内失败 5 次，暂时锁定
-                const emailKey = normalizeEmail(body.email);
+                // 暴力破解保护：同一账号 15 分钟内失败 5 次，暂时锁定
+                // 注意：锁定 key 必须按「账号」算，不能按用户输入的写法算 ——
+                // 否则用邮箱/手机号/昵称三种写法就能把 5 次变成 15 次。
                 const nowSec = Math.floor(Date.now() / 1000);
                 const WINDOW = 900;
                 const MAX_FAILS = 5;
+                const loginIp = request.headers.get('CF-Connecting-IP') || '';
+                let lockKey = normalizeEmail(body.email);
+                try {
+                    const found: any = await userLookupQuery(env, body.email).first();
+                    if (found) lockKey = 'u' + found.id;
+                } catch (e) {
+                    /* 忽略 */
+                }
+                // 同一 IP 每小时最多失败 30 次（防分布式撞库）
+                if ((await rateCount(env, 'login', { ip: loginIp }, 3600)) >= 30) {
+                    return errorResponse('尝试次数过多，请 1 小时后再试', 429);
+                }
                 try {
                     const fails = await env.DB.prepare(
                         'SELECT COUNT(*) AS n FROM login_failures WHERE email = ? AND ts > ?'
                     )
-                        .bind(emailKey, nowSec - WINDOW)
+                        .bind(lockKey, nowSec - WINDOW)
                         .first<any>();
                     if ((fails?.n || 0) >= MAX_FAILS) {
                         return errorResponse('尝试次数过多，请 15 分钟后再试', 429);
@@ -715,9 +740,10 @@ export default {
                 const passwordHash = await hashPassword(body.password);
                 const user = await loginQuery(env, body.email, passwordHash).first<User>();
                 if (!user) {
+                    await recordRateEvent(env, 'login', { ip: loginIp, subject: lockKey });
                     try {
                         await env.DB.prepare('INSERT INTO login_failures (email, ts) VALUES (?, ?)')
-                            .bind(emailKey, nowSec)
+                            .bind(lockKey, nowSec)
                             .run();
                     } catch (e) {
                         /* 忽略 */
@@ -726,7 +752,7 @@ export default {
                 }
                 // 登录成功：清空失败记录
                 try {
-                    await env.DB.prepare('DELETE FROM login_failures WHERE email = ?').bind(emailKey).run();
+                    await env.DB.prepare('DELETE FROM login_failures WHERE email = ?').bind(lockKey).run();
                 } catch (e) {
                     /* 忽略 */
                 }
@@ -1004,6 +1030,11 @@ export default {
                 if (body.content.length > 500) {
                     return errorResponse('评论内容不能超过500字');
                 }
+                // 防刷屏：同一账号 1 小时最多 20 条
+                if ((await rateCount(env, 'comment', { userId: Number(user.id) }, 3600)) >= 20) {
+                    return errorResponse('评论太频繁，请稍后再试', 429);
+                }
+                await recordRateEvent(env, 'comment', { userId: Number(user.id) });
                 const result = await env.DB.prepare(
                     'INSERT INTO comments (user_id, page_id, content) VALUES (?, ?, ?)'
                 ).bind(user.id, body.page_id, body.content).run();
