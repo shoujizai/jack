@@ -1952,14 +1952,23 @@
 
         // 账号下记录的设备序号：user_devices（登录/激活时记录）和
         // serial_numbers（激活时写入的密钥）分开显示。
+        // 账号下的设备序号：user_devices（登录/激活记录）和 serial_numbers（激活时写入的
+        // 同一个序列号）是同一批数据的两个来源，合并去重后只显示一份。
         function userDevices(u) {
             function list(v) {
                 return String(v || '')
                     .split(',')
-                    .map(function (s) { return s.trim(); })
+                    .map(function (s) { return s.trim().toUpperCase(); })
                     .filter(Boolean);
             }
-            return { devIds: list(u.device_ids), keys: list(u.serial_numbers) };
+            var seen = {};
+            var out = [];
+            list(u.device_ids).concat(list(u.serial_numbers)).forEach(function (id) {
+                if (seen[id]) return;
+                seen[id] = true;
+                out.push(id);
+            });
+            return out;
         }
 
         function renderUsers() {
@@ -1986,9 +1995,9 @@
                     var roleCls = u.role === 'admin' ? 'admin' : u.role === 'premium' ? 'premium' : '';
                     var banned = u.banned_until && u.banned_until * 1000 > Date.now();
                     var dv = userDevices(u);
-                    var serialLine = '';
-                    if (dv.devIds.length) serialLine += ' · 设备序号 ' + esc(dv.devIds.join(' / '));
-                    if (dv.keys.length) serialLine += ' · 密钥 ' + esc(dv.keys.join(' / '));
+                    var serialLine = dv.length
+                        ? '设备序号 ' + dv.length + '/3：' + esc(dv.join(' / '))
+                        : '';
                     return (
                         '<div class="adm-row">' +
                         '<div class="adm-row-main">' +
@@ -2003,13 +2012,13 @@
                         (u.last_login ? ' · 最后登录 ' + new Date(u.last_login * 1000).toLocaleDateString('zh-CN') : '') +
                         (u.order_id ? ' · 订单 ' + esc(u.order_id) : '') +
                         '</div>' +
-                        (serialLine ? '<div class="adm-row-sub">设备' + serialLine + '</div>' : '') +
+                        (serialLine ? '<div class="adm-row-sub">' + serialLine + '</div>' : '') +
                         '</div>' +
                         (u.role === 'admin' ? '' : '<button class="adm-btn small" onclick="sendMsgRow(' + u.id + ', \'' + String(u.nickname || u.email).replace(/'/g, '') + '\')">发消息</button>') +
                         (u.role === 'admin' ? '' : '<button class="adm-btn small" onclick="setRole(' + u.id + ', \'' + ((u.role === 'premium' || u.is_customer) ? 'player' : 'premium') + '\')">' + ((u.role === 'premium' || u.is_customer) ? '改回游戏玩家' : '设为资深玩家') + '</button>') +
                         (u.role === 'admin' ? '' : '<button class="adm-btn small" onclick="toggleBan(' + u.id + ',' + (banned ? 0 : 1) + ')">' +
                         (banned ? '解封' : '封禁') + '</button>') +
-                        ((dv.devIds.length || dv.keys.length) ? '<button class="adm-btn small" onclick="clearDevices(' + u.id + ')">解绑设备</button>' : '') +
+                        (dv.length ? '<button class="adm-btn small" onclick="clearDevices(' + u.id + ')">解绑设备</button>' : '') +
                         (u.role === 'admin' ? '' : '<button class="adm-btn small danger" onclick="deleteUser(' + u.id + ')">删除</button>') +
                         '</div>'
                     );
@@ -2017,9 +2026,9 @@
                 .join('');
         }
 
-        // 清空账号的设备记录：不再占用 3 台登录名额，网站上的「密钥」也一起清掉。
+        // 清空账号的设备记录：不再占用 3 台登录名额。
         function clearDevices(id) {
-            if (!confirm('清空该账号记录的所有设备序号 / 密钥？\n清空后这些设备不再占用 3 台登录名额。')) return;
+            if (!confirm('清空该账号记录的所有设备序号？\n清空后这些设备不再占用 3 台登录名额。')) return;
             api('/api/admin/users?id=' + id, {
                 method: 'PATCH',
                 body: JSON.stringify({ clear_devices: true, serial_numbers: '' }),
