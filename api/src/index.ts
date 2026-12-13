@@ -227,6 +227,50 @@ async function rateLimited(env: Env, kind: string, f: RateFields, windowSec = RA
     return (await rateCount(env, kind, f, windowSec)) > 0;
 }
 
+// 主机序列号：3 位字母 + 8~14 位数字（XAW/XKW/XTW/XAJ/XJW/XJJ…）
+const DEVICE_ID_RE = /^[A-Z]{3}[0-9]{8,14}$/;
+
+// 资深玩家的设备序列号记录：每台主机一条，最多 3 台。
+// 登录、/api/me、设备激活都会调用，保证只要账号是资深玩家，
+// 它用过的每台主机都会被记下来（用于 3 台设备上限，后台也能查到）。
+// 返回非空字符串表示超过 3 台、应拒绝本次请求。
+async function trackPremiumDevice(
+    env: Env,
+    user: any,
+    rawDeviceId: unknown,
+    nowSec: number
+): Promise<string | null> {
+    const deviceId = String(rawDeviceId || '').trim().toUpperCase();
+    if (!DEVICE_ID_RE.test(deviceId)) return null;
+
+    const role = effectiveRole(user);
+    const privileged = role === 'premium' || role === 'admin' || hasPremiumAccess(user);
+    // 管理员不受设备数限制
+    if (!privileged || role === 'admin' || isAdminEmail(user.email)) return null;
+
+    try {
+        const devices: any = await env.DB.prepare(
+            'SELECT device_id FROM user_devices WHERE user_id = ?'
+        ).bind(user.id).all();
+        const deviceIds: string[] = (devices.results || []).map((d: any) => String(d.device_id));
+        if (deviceIds.includes(deviceId)) {
+            await env.DB.prepare(
+                'UPDATE user_devices SET last_seen = ? WHERE user_id = ? AND device_id = ?'
+            ).bind(nowSec, user.id, deviceId).run();
+            return null;
+        }
+        if (deviceIds.length >= 3) {
+            return '该账号已绑定 3 台设备，无法在新设备登录';
+        }
+        await env.DB.prepare(
+            'INSERT OR IGNORE INTO user_devices (user_id, device_id, first_seen, last_seen) VALUES (?, ?, ?, ?)'
+        ).bind(user.id, deviceId, nowSec, nowSec).run();
+    } catch (e) {
+        /* 表未建好时不阻塞主流程 */
+    }
+    return null;
+}
+
 async function recordRateEvent(env: Env, kind: string, f: RateFields): Promise<void> {
     const now = Math.floor(Date.now() / 1000);
     try {
@@ -735,35 +779,11 @@ export default {
                     return errorResponse('账号已被封禁，如有疑问请联系站长', 403);
                 }
 
-                // 资深玩家设备数限制：SJZ 登录会带 PRODINFO 设备码。
+                // 资深玩家设备数限制：SJZ 登录会带主机序列号。
                 // 换新设备登录会记录设备码；已记录 3 台后再来新设备直接拒绝。
                 // 判定用 effectiveRole，后台手动设为 premium 也算。
-                const loginDeviceId = String((body as any).device_id || '').trim().toUpperCase();
-                const loginRole = effectiveRole(user);
-                const loginPrivileged = loginRole === 'premium' || loginRole === 'admin' || hasPremiumAccess(user);
-                if (loginDeviceId && /^[A-Z]{3}[0-9]{8,14}$/.test(loginDeviceId)
-                    && loginPrivileged && loginRole !== 'admin' && !isAdminEmail(user.email)) {
-                    try {
-                        const devices: any = await env.DB.prepare(
-                            'SELECT device_id FROM user_devices WHERE user_id = ?'
-                        ).bind(user.id).all();
-                        const deviceIds: string[] = (devices.results || []).map((d: any) => String(d.device_id));
-                        if (!deviceIds.includes(loginDeviceId)) {
-                            if (deviceIds.length >= 3) {
-                                return errorResponse('该账号已绑定 3 台设备，无法在新设备登录', 403);
-                            }
-                            await env.DB.prepare(
-                                'INSERT OR IGNORE INTO user_devices (user_id, device_id, first_seen, last_seen) VALUES (?, ?, ?, ?)'
-                            ).bind(user.id, loginDeviceId, nowSec, nowSec).run();
-                        } else {
-                            await env.DB.prepare(
-                                'UPDATE user_devices SET last_seen = ? WHERE user_id = ? AND device_id = ?'
-                            ).bind(nowSec, user.id, loginDeviceId).run();
-                        }
-                    } catch (e) {
-                        /* 表未建好时不阻塞登录 */
-                    }
-                }
+                const deviceError = await trackPremiumDevice(env, user, (body as any).device_id, nowSec);
+                if (deviceError) return errorResponse(deviceError, 403);
 
                 const token = await generateToken(user.id, env.JWT_SECRET);
                 await env.DB.prepare('UPDATE users SET last_login = ? WHERE id = ?')
@@ -791,6 +811,11 @@ export default {
                 if (!user) {
                     return errorResponse('未登录', 401);
                 }
+                // 助手每次启动都会带序列号调这里：资深玩家换设备也能被记录/拦截，
+                // 不能只靠登录那一次（恢复登录态的用户不会重新登录）。
+                const deviceError = await trackPremiumDevice(
+                    env, user, url.searchParams.get('device_id'), Math.floor(Date.now() / 1000));
+                if (deviceError) return errorResponse(deviceError, 403);
                 return jsonResponse({
                     id: user.id,
                     email: user.email,
@@ -1222,8 +1247,13 @@ export default {
                 const roleOverride = typeof body.role === 'string' && ['premium', 'player'].indexOf(body.role) !== -1 ? body.role : null;
                 const orderId = typeof body.order_id === 'string' ? body.order_id.trim() : null;
                 const serials = typeof body.serial_numbers === 'string' ? body.serial_numbers.trim() : null;
-                if (nick === null && isCustomer === null && bannedUntil === null && orderId === null && serials === null && roleOverride === null) {
+                const clearDevices = body.clear_devices === true;
+                if (nick === null && isCustomer === null && bannedUntil === null && orderId === null && serials === null && roleOverride === null && !clearDevices) {
                     return errorResponse('没有需要修改的字段');
+                }
+                // 后台「解绑设备」：清空这台账号记录的所有设备序号（释放 3 台登录名额）
+                if (clearDevices) {
+                    await env.DB.prepare('DELETE FROM user_devices WHERE user_id = ?').bind(id).run();
                 }
                 // 单条固定 SQL，用 COALESCE 实现"只改传了的字段"，值全部走参数绑定
                 await env.DB.prepare(

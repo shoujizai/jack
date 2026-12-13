@@ -356,7 +356,9 @@
 
             <div id="tabUsers" style="display:none">
                 <div class="adm-toolbar">
-                    <h2 class="list-header" style="flex:1;padding:0">用户列表</h2>
+                    <h2 class="list-header" style="flex:1;padding:0" id="userListTitle">用户列表</h2>
+                    <input type="text" id="userSearch" placeholder="搜索昵称 / 邮箱 / 订单号 / 设备序号" oninput="renderUsers()"
+                        style="max-width:260px;padding:8px 10px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.06);color:inherit;font-size:.85rem">
                     <button class="adm-btn" onclick="addOrders()">添加订单号</button>
                     <button class="adm-btn" onclick="broadcastMessage()">群发消息</button>
                     <button class="adm-btn" onclick="loadUsers()">刷新</button>
@@ -1940,41 +1942,94 @@
             api('/api/admin/users')
                 .then(function (data) {
                     state.users = data.users || [];
-                    if (!state.users.length) {
-                        $('userList').innerHTML = '<p style="color:var(--label-2)">还没有用户。</p>';
-                        return;
-                    }
-                    $('userList').innerHTML = state.users
-                        .map(function (u) {
-                            var roleText = u.role === 'admin' ? '管理员' : u.role === 'premium' ? '资深玩家' : u.role === 'player' ? '游戏玩家' : '普通';
-                            var roleCls = u.role === 'admin' ? 'admin' : u.role === 'premium' ? 'premium' : '';
-                            var banned = u.banned_until && u.banned_until * 1000 > Date.now();
-                            return (
-                                '<div class="adm-row">' +
-                                '<div class="adm-row-main">' +
-                                '<div class="adm-row-title">' + esc(u.nickname || u.email.split('@')[0]) +
-                                ' <span class="role-badge ' + roleCls + '">' + roleText + '</span>' +
-                                (banned ? ' <span class="role-badge" style="color:var(--red)">已封禁</span>' : '') +
-                                '' +
-                                '</div>' +
-                                '<div class="adm-row-sub">' + esc(u.email) +
-                                ' · 注册 ' + new Date(u.created_at * 1000).toLocaleDateString('zh-CN') +
-                                (u.order_id ? ' · 订单 ' + esc(u.order_id) : '') +
-                                '</div>' +
-                                '</div>' +
-                                (u.role === 'admin' ? '' : '<button class="adm-btn small" onclick="sendMsgRow(' + u.id + ', \'' + String(u.nickname || u.email).replace(/'/g, '') + '\')">发消息</button>') +
-                                (u.role === 'admin' ? '' : '<button class="adm-btn small" onclick="setRole(' + u.id + ', \'' + ((u.role === 'premium' || u.is_customer) ? 'player' : 'premium') + '\')">' + ((u.role === 'premium' || u.is_customer) ? '改回游戏玩家' : '设为资深玩家') + '</button>') +
-                                (u.role === 'admin' ? '' : '<button class="adm-btn small" onclick="toggleBan(' + u.id + ',' + (banned ? 0 : 1) + ')">' +
-                                (banned ? '解封' : '封禁') + '</button>') +
-                                (u.role === 'admin' ? '' : '<button class="adm-btn small danger" onclick="deleteUser(' + u.id + ')">删除</button>') +
-                                '</div>'
-                            );
-                        })
-                        .join('');
+                    renderUsers();
                 })
                 .catch(function (e) {
                     if (e.status === 401 || e.status === 403) showLogin();
                     else toast(e.message, true);
+                });
+        }
+
+        // 账号下记录的设备序号：user_devices（登录/激活时记录）和
+        // serial_numbers（激活时写入的密钥）分开显示。
+        function userDevices(u) {
+            function list(v) {
+                return String(v || '')
+                    .split(',')
+                    .map(function (s) { return s.trim(); })
+                    .filter(Boolean);
+            }
+            return { devIds: list(u.device_ids), keys: list(u.serial_numbers) };
+        }
+
+        function renderUsers() {
+            var title = $('userListTitle');
+            if (title) title.textContent = '用户列表（' + state.users.length + '）';
+            if (!state.users.length) {
+                $('userList').innerHTML = '<p style="color:var(--label-2)">还没有用户。</p>';
+                return;
+            }
+            var q = ($('userSearch') && $('userSearch').value || '').trim().toLowerCase();
+            var users = q
+                ? state.users.filter(function (u) {
+                    return [u.nickname, u.email, u.order_id, u.device_ids, u.serial_numbers, u.phone]
+                        .join(' ').toLowerCase().indexOf(q) !== -1;
+                })
+                : state.users;
+            if (!users.length) {
+                $('userList').innerHTML = '<p style="color:var(--label-2)">没有匹配「' + esc(q) + '」的用户。</p>';
+                return;
+            }
+            $('userList').innerHTML = users
+                .map(function (u) {
+                    var roleText = u.role === 'admin' ? '管理员' : u.role === 'premium' ? '资深玩家' : u.role === 'player' ? '游戏玩家' : '普通';
+                    var roleCls = u.role === 'admin' ? 'admin' : u.role === 'premium' ? 'premium' : '';
+                    var banned = u.banned_until && u.banned_until * 1000 > Date.now();
+                    var dv = userDevices(u);
+                    var serialLine = '';
+                    if (dv.devIds.length) serialLine += ' · 设备序号 ' + esc(dv.devIds.join(' / '));
+                    if (dv.keys.length) serialLine += ' · 密钥 ' + esc(dv.keys.join(' / '));
+                    return (
+                        '<div class="adm-row">' +
+                        '<div class="adm-row-main">' +
+                        '<div class="adm-row-title">' + esc(u.nickname || u.email.split('@')[0]) +
+                        ' <span class="role-badge ' + roleCls + '">' + roleText + '</span>' +
+                        (banned ? ' <span class="role-badge" style="color:var(--red)">已封禁</span>' : '') +
+                        '' +
+                        '</div>' +
+                        '<div class="adm-row-sub">' + esc(u.email) +
+                        (u.phone ? ' · ' + esc(u.phone) : '') +
+                        ' · 注册 ' + new Date(u.created_at * 1000).toLocaleDateString('zh-CN') +
+                        (u.last_login ? ' · 最后登录 ' + new Date(u.last_login * 1000).toLocaleDateString('zh-CN') : '') +
+                        (u.order_id ? ' · 订单 ' + esc(u.order_id) : '') +
+                        '</div>' +
+                        (serialLine ? '<div class="adm-row-sub">设备' + serialLine + '</div>' : '') +
+                        '</div>' +
+                        (u.role === 'admin' ? '' : '<button class="adm-btn small" onclick="sendMsgRow(' + u.id + ', \'' + String(u.nickname || u.email).replace(/'/g, '') + '\')">发消息</button>') +
+                        (u.role === 'admin' ? '' : '<button class="adm-btn small" onclick="setRole(' + u.id + ', \'' + ((u.role === 'premium' || u.is_customer) ? 'player' : 'premium') + '\')">' + ((u.role === 'premium' || u.is_customer) ? '改回游戏玩家' : '设为资深玩家') + '</button>') +
+                        (u.role === 'admin' ? '' : '<button class="adm-btn small" onclick="toggleBan(' + u.id + ',' + (banned ? 0 : 1) + ')">' +
+                        (banned ? '解封' : '封禁') + '</button>') +
+                        ((dv.devIds.length || dv.keys.length) ? '<button class="adm-btn small" onclick="clearDevices(' + u.id + ')">解绑设备</button>' : '') +
+                        (u.role === 'admin' ? '' : '<button class="adm-btn small danger" onclick="deleteUser(' + u.id + ')">删除</button>') +
+                        '</div>'
+                    );
+                })
+                .join('');
+        }
+
+        // 清空账号的设备记录：不再占用 3 台登录名额，网站上的「密钥」也一起清掉。
+        function clearDevices(id) {
+            if (!confirm('清空该账号记录的所有设备序号 / 密钥？\n清空后这些设备不再占用 3 台登录名额。')) return;
+            api('/api/admin/users?id=' + id, {
+                method: 'PATCH',
+                body: JSON.stringify({ clear_devices: true, serial_numbers: '' }),
+            })
+                .then(function () {
+                    toast('已解绑设备');
+                    loadUsers();
+                })
+                .catch(function (e) {
+                    toast('解绑失败：' + e.message, true);
                 });
         }
 
