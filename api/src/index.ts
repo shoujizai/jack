@@ -230,6 +230,11 @@ async function rateLimited(env: Env, kind: string, f: RateFields, windowSec = RA
 // 主机序列号：3 位字母 + 8~14 位数字（XAW/XKW/XTW/XAJ/XJW/XJJ…）
 const DEVICE_ID_RE = /^[A-Z]{3}[0-9]{8,14}$/;
 
+// PRODINFO 被清空的主机会报 XAW00000000000 这种全 0 序列号，不能拿来签名/绑定。
+function isValidDeviceId(deviceId: string): boolean {
+    return DEVICE_ID_RE.test(deviceId) && /[1-9]/.test(deviceId.slice(3));
+}
+
 // 资深玩家的设备序列号记录：每台主机一条，最多 3 台。
 // 登录、/api/me、设备激活都会调用，保证只要账号是资深玩家，
 // 它用过的每台主机都会被记下来（用于 3 台设备上限，后台也能查到）。
@@ -241,7 +246,7 @@ async function trackPremiumDevice(
     nowSec: number
 ): Promise<string | null> {
     const deviceId = String(rawDeviceId || '').trim().toUpperCase();
-    if (!DEVICE_ID_RE.test(deviceId)) return null;
+    if (!isValidDeviceId(deviceId)) return null;
 
     const role = effectiveRole(user);
     const privileged = role === 'premium' || role === 'admin' || hasPremiumAccess(user);
@@ -859,7 +864,7 @@ export default {
 
                 if (!orderNo) return errorResponse('请填写订单号');
                 // 主机序列号前缀不固定（XAW/XKW/XTW/XAJ/XJW/XJJ…），只校验整体格式。
-                if (!/^[A-Z]{3}[0-9]{8,14}$/.test(deviceId)) return errorResponse('设备码格式不正确');
+                if (!isValidDeviceId(deviceId)) return errorResponse('设备码格式不正确');
                 if (nonce.length < 16 || nonce.length > 64) return errorResponse('请求无效');
 
                 const nowTs = Math.floor(Date.now() / 1000);
