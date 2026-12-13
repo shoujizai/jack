@@ -406,7 +406,8 @@ async function ensureSchema(env: Env): Promise<boolean> {
             ts INTEGER
         )`,
         `CREATE INDEX IF NOT EXISTS idx_login_failures ON login_failures(email, ts)`,
-        // 设备激活：一个订单只能绑定一台设备；同一设备最多激活 3 次
+        // 设备激活记录：一个订单只能绑定一个账号。
+        // 设备码只用于请求签名和审计，不再和账号绑定（同一台主机可换账号激活）。
         `CREATE TABLE IF NOT EXISTS device_activations (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             order_no TEXT NOT NULL,
@@ -740,7 +741,7 @@ export default {
                 const loginDeviceId = String((body as any).device_id || '').trim().toUpperCase();
                 const loginRole = effectiveRole(user);
                 const loginPrivileged = loginRole === 'premium' || loginRole === 'admin' || hasPremiumAccess(user);
-                if (loginDeviceId && /^XJJ[0-9]{8,14}$/.test(loginDeviceId)
+                if (loginDeviceId && /^[A-Z]{3}[0-9]{8,14}$/.test(loginDeviceId)
                     && loginPrivileged && loginRole !== 'admin' && !isAdminEmail(user.email)) {
                     try {
                         const devices: any = await env.DB.prepare(
@@ -832,7 +833,8 @@ export default {
                 const sign = String(body.sign || '').trim().toLowerCase();
 
                 if (!orderNo) return errorResponse('请填写订单号');
-                if (!/^XJJ[0-9]{8,14}$/.test(deviceId)) return errorResponse('设备码格式不正确');
+                // 主机序列号前缀不固定（XAW/XKW/XTW/XAJ/XJW/XJJ…），只校验整体格式。
+                if (!/^[A-Z]{3}[0-9]{8,14}$/.test(deviceId)) return errorResponse('设备码格式不正确');
                 if (nonce.length < 16 || nonce.length > 64) return errorResponse('请求无效');
 
                 const nowTs = Math.floor(Date.now() / 1000);
@@ -898,17 +900,13 @@ export default {
                 ).bind(orderNo, user.id).first();
                 if (taken) return errorResponse('该订单号已被其他用户激活');
 
-                // ③ 一个订单只能绑一个用户；一台设备也只能绑一个用户
+                // ③ 一个订单只能绑一个账号。
+                // 设备码不做绑定：同一台主机可以换账号、用新订单再激活；
+                // 登录设备数量限制（最多 3 台）仍由 user_devices 单独管。
                 const dup: any = await env.DB.prepare(
                     'SELECT id FROM device_activations WHERE order_no = ?'
                 ).bind(orderNo).first();
                 if (dup) return errorResponse('该订单号已被激活');
-                const usedByDevice: any = await env.DB.prepare(
-                    'SELECT COUNT(*) AS n FROM device_activations WHERE device_id = ?'
-                ).bind(deviceId).first();
-                if ((usedByDevice?.n || 0) >= 1) {
-                    return errorResponse('该设备已经绑定过其它账号，一台设备只能激活一个订单');
-                }
 
                 // ④ 记录设备激活（order_no 唯一索引兜底并发）
                 try {
