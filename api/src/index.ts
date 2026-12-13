@@ -47,8 +47,10 @@ function normalizeEmail(email: string | null | undefined): string {
 }
 
 
-/* 有效角色：数据库覆盖优先，其次白名单，最后 player */
+/* 有效角色：数据库覆盖优先，其次白名单，最后 player。
+   封禁中的账号一律按游戏玩家处理（不锁登录，只是没有会员权限）。 */
 function effectiveRole(user: any): UserRole {
+    if (isBanned(user)) return 'player';
     const override = String(user && user.role_override || '').toLowerCase();
     if (override === 'admin' || override === 'premium' || override === 'player') return override as UserRole;
     return (user && getRole(user.email)) || 'player';
@@ -73,6 +75,7 @@ function anonymousNickname(userId: number): string {
 
 // 能看高级分区的人：管理员、高级用户，以及在后台激活过订单的客户
 function hasPremiumAccess(user: User): boolean {
+    if (isBanned(user)) return false;
     const role = getRole(user.email);
     return role === 'admin' || role === 'premium' || user.is_customer === 1;
 }
@@ -329,8 +332,8 @@ function jsonResponse(data: any, status = 200): Response {
     });
 }
 
-function errorResponse(message: string, status = 400): Response {
-    return jsonResponse({ error: message }, status);
+function errorResponse(message: string, status = 400, code?: string): Response {
+    return jsonResponse(code ? { error: message, code } : { error: message }, status);
 }
 
 // 管理员鉴权：返回 User，或直接返回错误 Response
@@ -516,6 +519,12 @@ try {
     }
 }
 
+// 封禁中的账号：封禁期内所有已登录接口一律失效（不能只拦登录，
+// 否则已经登录的 Switch / 浏览器拿着旧 token 照样能用）。
+function isBanned(user: User | null | undefined, nowSec = Math.floor(Date.now() / 1000)): boolean {
+    return !!(user && user.banned_until && user.banned_until > nowSec);
+}
+
 async function getUserFromRequest(request: Request, env: Env): Promise<User | null> {
     let token = '';
     const authHeader = request.headers.get('Authorization');
@@ -536,6 +545,7 @@ async function getUserFromRequest(request: Request, env: Env): Promise<User | nu
     const userId = await verifyToken(token, env.JWT_SECRET);
     if (!userId) return null;
     const result = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(userId).first<User>();
+    // 封禁不在这里拦：账号还能登录，只是角色被降级成游戏玩家（见 effectiveRole）。
     return result || null;
 }
 
@@ -779,16 +789,15 @@ export default {
                 } catch (e) {
                     /* 忽略 */
                 }
-                // 封禁检查
-                if (user.banned_until && user.banned_until > nowSec) {
-                    return errorResponse('账号已被封禁，如有疑问请联系站长', 403);
-                }
+                // 封禁不再拦截登录：账号照常登录，但 role 会被降级成游戏玩家，
+                // 助手/网页据此提示「账号异常」。
+                const bannedNow = isBanned(user, nowSec);
 
                 // 资深玩家设备数限制：SJZ 登录会带主机序列号。
                 // 换新设备登录会记录设备码；已记录 3 台后再来新设备直接拒绝。
                 // 判定用 effectiveRole，后台手动设为 premium 也算。
                 const deviceError = await trackPremiumDevice(env, user, (body as any).device_id, nowSec);
-                if (deviceError) return errorResponse(deviceError, 403);
+                if (deviceError) return errorResponse(deviceError, 403, 'device_limit');
 
                 const token = await generateToken(user.id, env.JWT_SECRET);
                 await env.DB.prepare('UPDATE users SET last_login = ? WHERE id = ?')
@@ -807,6 +816,8 @@ export default {
                             || effectiveRole(user) === 'premium'
                             || effectiveRole(user) === 'admin',
                         order_id: user.order_id,
+                        banned: bannedNow,
+                        banned_until: user.banned_until || null,
                     },
                 });
             }
@@ -818,9 +829,10 @@ export default {
                 }
                 // 助手每次启动都会带序列号调这里：资深玩家换设备也能被记录/拦截，
                 // 不能只靠登录那一次（恢复登录态的用户不会重新登录）。
+                // 封禁中的账号已降级为游戏玩家，不再占用设备名额。
                 const deviceError = await trackPremiumDevice(
                     env, user, url.searchParams.get('device_id'), Math.floor(Date.now() / 1000));
-                if (deviceError) return errorResponse(deviceError, 403);
+                if (deviceError) return errorResponse(deviceError, 403, 'device_limit');
                 return jsonResponse({
                     id: user.id,
                     email: user.email,
@@ -834,6 +846,8 @@ export default {
                     registration_open: REGISTRATION_OPEN,
                     order_id: user.order_id,
                     serial_numbers: user.serial_numbers,
+                    banned: isBanned(user),
+                    banned_until: user.banned_until || null,
                 });
             }
 
@@ -851,6 +865,10 @@ export default {
             if (path === '/api/device/activate' && request.method === 'POST') {
                 const user = await getUserFromRequest(request, env);
                 if (!user) return errorResponse('请先登录', 401);
+                // 账号异常（被封禁）期间不允许再激活新订单，否则一封就换号激活绕过去。
+                if (isBanned(user)) {
+                    return errorResponse('账号异常，无法激活订单。请联系小红书微修通讯', 403, 'banned');
+                }
 
                 const secret = String((env as any).SJZ_APP_SECRET || '');
                 if (!secret) return errorResponse('服务端未配置设备激活密钥', 503);
