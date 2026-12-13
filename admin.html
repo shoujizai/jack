@@ -1998,16 +1998,22 @@
                     var serialLine = dv.length
                         ? '设备序号 ' + dv.length + '/3：' + esc(dv.join(' / '))
                         : '';
+                    // 手机号注册的账号 email 是 <手机号>@phone.local，直接显示手机号，
+                    // 否则会变成「158xxx@phone.local · 158xxx」这种重复。
+                    var email = String(u.email || '');
+                    var phoneAccount = email.indexOf('@phone.local') > 0;
+                    var contact = phoneAccount
+                        ? '手机号 ' + esc(email.split('@')[0])
+                        : esc(email) + (u.phone ? ' · 手机号 ' + esc(u.phone) : '');
                     return (
                         '<div class="adm-row">' +
                         '<div class="adm-row-main">' +
-                        '<div class="adm-row-title">' + esc(u.nickname || u.email.split('@')[0]) +
+                        '<div class="adm-row-title">' + esc(u.nickname || email.split('@')[0]) +
                         ' <span class="role-badge ' + roleCls + '">' + roleText + '</span>' +
                         (banned ? ' <span class="role-badge" style="color:var(--red)">已封禁</span>' : '') +
                         '' +
                         '</div>' +
-                        '<div class="adm-row-sub">' + esc(u.email) +
-                        (u.phone ? ' · ' + esc(u.phone) : '') +
+                        '<div class="adm-row-sub">' + contact +
                         ' · 注册 ' + new Date(u.created_at * 1000).toLocaleDateString('zh-CN') +
                         (u.last_login ? ' · 最后登录 ' + new Date(u.last_login * 1000).toLocaleDateString('zh-CN') : '') +
                         (u.order_id ? ' · 订单 ' + esc(u.order_id) : '') +
